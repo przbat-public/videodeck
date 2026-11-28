@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Counter } from '@prometheus-io/client';
@@ -5,6 +6,7 @@ import OpenAI from 'openai';
 import { metricsRegistry } from '../metricsRegistry';
 import { removeContainedFile, resolveContainedPath, writeTextFileAtomic } from '../utils/fsUtils';
 import { logger } from '../utils/logger';
+import { errnoCode } from '../utils/objectUtils';
 import { isSafeVideoStem } from '../utils/videoStem';
 import {
   resolveSummaryProvider,
@@ -15,15 +17,17 @@ import {
 } from './llmProviders';
 
 /**
- * AI summaries of video subtitles (GET /api/videos/:identifier/summary).
+ * AI summaries of video subtitles: GET /api/videos/:identifier/summary reads
+ * them, POST makes them.
  *
- * The pure helpers (VTT cleaning, token budgeting) are exported for tests;
- * `generateSummary` ties them together: read the `.summary.txt` cache, and
- * only when it is missing or empty, extract the subtitles' text and ask the
- * configured provider (OpenAI or DeepSeek) for a Polish summary, walking the
- * model list on 429s. The result is cached on disk, so a summary is generated
- * at most once per video — and a concurrent second request for the same video
- * shares the in-flight call instead of paying for a second one.
+ * The pure helpers (VTT cleaning, token budgeting) are exported for tests.
+ * `readCachedSummary` is the GET's whole job: the current `.summary.txt` or
+ * nothing, without a provider call or a write. `generateSummary` is the
+ * POST's: it starts from that read, and only when nothing current is stored
+ * extracts the subtitles' text and asks the configured provider (OpenAI or
+ * DeepSeek) for a Polish summary, walking the model list on 429s. The result
+ * is cached on disk, so a video is paid for once, and a second POST for a
+ * video whose call is running shares it.
  */
 
 /** At most this many provider calls run at once, whatever the request load */
@@ -122,6 +126,16 @@ export function extractTextFromVttSubtitles(vttContent: string): string {
 }
 
 /**
+ * What a stored summary keeps of the text it was made from: the sha256, in
+ * hex, of the whole extractTextFromVttSubtitles output, before a model's
+ * input budget cuts it. Cue times and rolled-over caption lines leave it as
+ * it was. A change to the extractor moves every digest, so a test pins one.
+ */
+export function summaryInputDigest(subtitleText: string): string {
+  return createHash('sha256').update(subtitleText, 'utf8').digest('hex');
+}
+
+/**
  * Estimates approximate token count (rough estimate: 1 token ≈ 4 characters
  * for Polish text). This is a conservative estimate to avoid exceeding API
  * limits.
@@ -184,7 +198,7 @@ export interface GeneratedSummary {
   truncated: boolean;
 }
 
-/** In-flight generations by summary file path — deduplicates concurrent calls */
+/** Running summary passes by summary file path (the cache read, then a provider call when needed): concurrent POSTs share one */
 const inFlight = new Map<string, Promise<GeneratedSummary>>();
 
 /** Tests reset the map between cases (nothing to do when a promise settled) */
@@ -234,11 +248,86 @@ export function activeGenerationCount(): number {
 }
 
 /**
- * Return the cached summary or generate (and cache) a new one. Throws on
- * anything unrecoverable — callers let the error handler turn it into a 500.
+ * The stored summary of a video while it is current, else null. A page view
+ * reads through this alone, so it never calls a provider, needs no key and
+ * writes nothing. A stem that is not one path segment is null before any
+ * file is touched, as in generateSummary. A missing or empty summary is
+ * null, and so is any read that fails, a subtitle that cannot be resolved or
+ * a name outside the folder included. Current means the subtitle still holds
+ * the words the summary was made from: the digest stored beside it equals
+ * summaryInputDigest of the subtitle's text now, whatever the file times
+ * say, because re-timed cues or a copy that resets the times keep the words.
+ * A summary cached before the digest file existed has none, and it counts
+ * while its file is at least as new as the subtitle.
+ */
+export async function readCachedSummary(input: GenerateSummaryInput): Promise<GeneratedSummary | null> {
+  // generateSummary's guard, kept for the GET: every name below is <stem>.summary.*
+  if (!isSafeVideoStem(input.baseName)) {
+    return null;
+  }
+  const { folderPath, subtitlePath } = input;
+  const names = summaryFileNames(input.baseName);
+  try {
+    const realPath = await resolveContainedPath(folderPath, names.summary);
+    const realSubtitlePath = await resolveContainedPath(folderPath, subtitlePath);
+    const summary = (await fs.readFile(realPath, 'utf-8')).trim();
+    if (!summary || !(await isSummaryCurrent(folderPath, names.digest, realPath, realSubtitlePath))) {
+      return null;
+    }
+    return { summary, truncated: await readTruncatedMarker(folderPath, names.marker) };
+  } catch {
+    // No summary file, or one that cannot be read: nothing to show
+    return null;
+  }
+}
+
+/**
+ * Whether a stored summary still describes its subtitle. With a digest file
+ * the words decide; without one (a summary from before it existed) the file
+ * times do, as they always did.
+ */
+async function isSummaryCurrent(
+  folderPath: string,
+  digestName: string,
+  realSummaryPath: string,
+  realSubtitlePath: string,
+): Promise<boolean> {
+  const storedDigest = await readStoredDigest(folderPath, digestName);
+  if (storedDigest === null) {
+    const [summaryStats, subtitleStats] = await Promise.all([fs.stat(realSummaryPath), fs.stat(realSubtitlePath)]);
+    return summaryStats.mtimeMs >= subtitleStats.mtimeMs;
+  }
+  const subtitleText = extractTextFromVttSubtitles(await fs.readFile(realSubtitlePath, 'utf-8'));
+  return storedDigest === summaryInputDigest(subtitleText);
+}
+
+/** The digest stored beside a summary, or null when there is none; any other failure throws */
+async function readStoredDigest(folderPath: string, digestName: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(await resolveContainedPath(folderPath, digestName), 'utf-8')).trim();
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Whether a POST could make a summary now: a provider is configured. Read on every call, like the keys */
+export function canGenerateSummary(): boolean {
+  return resolveSummaryProvider().status === 'ready';
+}
+
+/**
+ * The POST's summary: the current stored one (readCachedSummary), or a new
+ * one generated and cached. Throws on anything unrecoverable: a
+ * SummaryUnavailableError (no provider) becomes the route's 503, anything
+ * else the error handler's 500.
  *
- * Two simultaneous requests for the same video share one OpenAI call: the
- * second caller awaits the same promise instead of paying for a duplicate.
+ * Requests for the same video share one pass, the cache read included: a
+ * POST that arrives while another one reads or waits for the provider awaits
+ * the same promise instead of paying for a duplicate. The pass is dropped
+ * only after its writes, so a later POST reads what they stored.
  */
 export async function generateSummary(input: GenerateSummaryInput): Promise<GeneratedSummary> {
   const { folderPath, baseName } = input;
@@ -248,37 +337,18 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
   if (!isSafeVideoStem(baseName)) {
     throw new Error(`Refusing to summarize ${baseName}: its summary would resolve outside ${folderPath}`);
   }
-  const names = summaryFileNames(baseName);
-  const summaryFilePath = path.join(folderPath, names.summary);
-
-  // A summary on disk wins — it was paid for once already. Unless the
-  // subtitles are NEWER: an update that brings a changed subtitle moves it in
-  // with the commit time as its mtime (refreshStaging.ts), so a summary of
-  // the old text reads as older and must not be served forever.
-  try {
-    const realPath = await resolveContainedPath(folderPath, names.summary);
-    const [summaryStats, subtitleStats] = await Promise.all([
-      fs.stat(realPath),
-      fs.stat(await resolveContainedPath(folderPath, input.subtitlePath)),
-    ]);
-    if (summaryStats.mtimeMs >= subtitleStats.mtimeMs) {
-      const existingSummary = await fs.readFile(realPath, 'utf-8');
-      if (existingSummary.trim()) {
-        const truncated = await readTruncatedMarker(folderPath, names.marker);
-        return { summary: existingSummary.trim(), truncated };
-      }
-    }
-  } catch {
-    // File doesn't exist, continue to generate a new summary
-  }
+  const summaryFilePath = path.join(folderPath, summaryFileNames(baseName).summary);
 
   const pending = inFlight.get(summaryFilePath);
   if (pending) {
-    logger.info(`Summary for ${baseName}: joining the in-flight summary call`);
+    logger.info(`Summary for ${baseName}: joining the summary request already running for it`);
     return pending;
   }
 
-  const generation = generateUncached(input).finally(() => {
+  // A summary on disk wins: it was paid for once already. The read runs inside
+  // the entry, so a POST that arrives during it joins instead of reading the
+  // old files while this pass writes the new ones
+  const generation = (async () => (await readCachedSummary(input)) ?? generateUncached(input))().finally(() => {
     inFlight.delete(summaryFilePath);
   });
   inFlight.set(summaryFilePath, generation);
@@ -286,8 +356,12 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
 }
 
 /** The cached files of one video's summary, beside it in its folder */
-function summaryFileNames(baseName: string): { summary: string; marker: string } {
-  return { summary: `${baseName}.summary.txt`, marker: `${baseName}.summary.truncated` };
+function summaryFileNames(baseName: string): { summary: string; marker: string; digest: string } {
+  return {
+    summary: `${baseName}.summary.txt`,
+    marker: `${baseName}.summary.truncated`,
+    digest: `${baseName}.summary.sha256`,
+  };
 }
 
 async function readTruncatedMarker(folderPath: string, markerName: string): Promise<boolean> {
@@ -374,10 +448,16 @@ async function generateUncached(input: GenerateSummaryInput): Promise<GeneratedS
 
     // Save summary to disk for future use (atomic: a crash must not leave a
     // half-written file the next read would accept as the final summary).
+    // The digest of the text the prompt was made from goes first and comes
+    // back last, after the summary and its marker: a crash in between leaves
+    // the summary without one, judged by its file time, never beside the
+    // digest of other words. A failed step skips the rest, the digest too.
     try {
       const names = summaryFileNames(baseName);
+      await removeContainedFile(folderPath, names.digest);
       await writeTextFileAtomic(folderPath, names.summary, summary);
       await writeTruncatedMarker(folderPath, names.marker, truncated);
+      await writeTextFileAtomic(folderPath, names.digest, summaryInputDigest(subtitleText));
     } catch (writeError) {
       logger.error('Error saving summary to disk:', writeError);
       // Continue even if save fails - still return the summary

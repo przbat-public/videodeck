@@ -1,10 +1,11 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import type { DeepServerTestEnv } from '@videodeck/test-infra/deepServerTestEnv';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import i18n from '../../i18n';
 import { queryCardByTitle } from './drivers/searchDrivers';
 import { channelRow, fetchPlaylist, folderSection } from './drivers/statusDrivers';
 import { refreshCacheAndWait, renderApp } from './render-app';
-import { startBackend, stopBackend } from './test-env';
+import { forwardedRequests, startBackend, stopBackend } from './test-env';
 
 /**
  * Client integration (vita-tracker style): the real <App /> against the
@@ -13,6 +14,10 @@ import { startBackend, stopBackend } from './test-env';
  */
 
 let env: DeepServerTestEnv;
+
+/** The summary POSTs the page has sent, counted where its requests leave for the backend */
+const summaryPosts = () =>
+  forwardedRequests().filter(({ method, path }) => method === 'POST' && path.endsWith('/summary'));
 
 beforeAll(async () => {
   env = await startBackend();
@@ -47,12 +52,26 @@ describe('client integration — real backend', () => {
 
     searchPage.unmount();
 
-    // The detail page runs the real details endpoint (seeded info.json) and
-    // the real summary pipeline against the mock OpenAI server.
-    await renderApp('/video/deepE2e0001');
+    // The details come from the real endpoint (seeded info.json). A page view
+    // only reads the summary, and the button's POST runs the real pipeline
+    // against the mock OpenAI server.
+    const requestsBefore = env.mockOpenai.requests.length;
+    const detail = await renderApp('/video/deepE2e0001');
     await screen.findByRole('heading', { name: 'Głęboka integracja' });
     expect(await screen.findByText('Deep test description.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    const generate = await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 });
+    // A POST the page sent on its own would have disabled the button and
+    // passed the proxy already, though the mock provider has not seen it yet
+    expect(generate).toBeEnabled();
+    expect(summaryPosts()).toHaveLength(0);
+    expect(env.mockOpenai.requests).toHaveLength(requestsBefore);
+    expect(screen.queryByText('Fake summary.')).toBeNull();
+
+    await detail.user.click(generate);
+
     expect(await screen.findByText('Fake summary.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    expect(summaryPosts()).toHaveLength(1);
+    expect(env.mockOpenai.requests).toHaveLength(requestsBefore + 1);
     expect(screen.getByTestId('video-player').getAttribute('src')).toMatch(
       /\/api\/videos\/file\/20260101_G%C5%82%C4%99boka%20integracja\.mp4\?folder=/,
     );

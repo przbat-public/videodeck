@@ -116,7 +116,7 @@ The essentials:
 | `VIDEOS_FOLDER_PATH`  | one or more folders to scan (separate with `;` or `,`)                          |
 | `ELASTICSEARCH_URL`   | Elasticsearch address                                                            |
 | `API_TOKEN`           | bearer token protecting `/api`; set it before exposing the server beyond loopback |
-| `OPENAI_API_KEY`      | enables AI summaries (`GET /api/videos/:id/summary`)                            |
+| `OPENAI_API_KEY`      | enables AI summaries, made on request (`POST /api/videos/:id/summary`)          |
 | `DEEPSEEK_API_KEY`    | runs those summaries on DeepSeek instead; `SUMMARY_PROVIDER` pins either provider |
 
 Either key turns summaries on, and adding the DeepSeek one is the switch: with
@@ -202,9 +202,9 @@ can serve one), a Chrome extension (just the ids in `EXTENSION_ORIGINS`
 once that is set) and `CORS_ORIGINS`. A page on any other site cannot
 trigger a reindex or enqueue jobs, so list only what you run. A link or an
 image sends no `Origin`, and its GET goes on to the token check like
-curl's. The page cannot read the answer, but in this version a summary
-GET still generates a summary that is not cached yet, and the provider
-bills it.
+curl's. The page cannot read the answer, and a summary GET only reads: it
+returns the stored summary or says there is none. Making one takes the POST
+that the "Generate summary" button (pl: „Wygeneruj streszczenie") sends.
 
 Additional protections:
 

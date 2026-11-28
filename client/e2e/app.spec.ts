@@ -279,6 +279,11 @@ test.describe('video details', () => {
       'src',
       `/api/videos/file/v1.en.vtt?folder=${encodeURIComponent('/videos/e2e')}`,
     );
+    // A page view only reads the summary; the button makes it
+    const generate = page.getByRole('button', { name: 'Wygeneruj streszczenie' });
+    await expect(generate).toBeVisible();
+    await expect(page.getByText('Streszczenie E2E')).toHaveCount(0);
+    await generate.click();
     await expect(page.getByText('Streszczenie E2E')).toBeVisible();
 
     // the first page of comments comes with details; more are paged in

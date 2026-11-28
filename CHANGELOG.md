@@ -68,6 +68,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A summary provider the server cannot reach no longer passes for an
+  Elasticsearch outage.** Its socket error took the cluster's path: a 503
+  that named Elasticsearch, the outage banner, and index reads refused for
+  a few seconds. The summary request now answers a plain 500 instead
+- **A stored summary outlasts a subtitle that only moved in time.** File
+  times alone decided whether a summary was current, so an update that
+  re-timed the cues, or a subtitle copied without its times, made the
+  summary of unchanged words look stale: a paid call again with a key, a
+  503 without one. A new summary keeps the sha256 of its subtitle text in
+  `<name>.summary.sha256` and counts while the subtitle holds that text,
+  whatever its time; new words under an older time make it stale.
+  Summaries saved before this version keep the time rule until they are
+  made again
 - **A channel list past 64 MiB of yt-dlp output fails instead of saving a
   cut list.** The fetch kept what fit under its cap and reported success,
   so list.json of a very large channel lost its older videos. yt-dlp is now
@@ -324,6 +337,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A summary is made only when you ask for one.** A video page sent its
+  subtitles to the provider whenever no summary was stored, so the first
+  view of every video was billed, a server without a key showed an error on
+  each view, and on a plain-HTTP LAN address a link or an image on any other
+  site could start that paid call. Viewing now only reads:
+  `GET /api/videos/:id/summary` answers `ready` with the stored text, or
+  `none` and whether a `POST` could make one (`canGenerate`). The Generate
+  summary button sends that `POST`, which writes the summary to disk for
+  every later view, and its progress and errors show in the section instead
+  of toasts. A script that created summaries through the GET has to POST
+  instead
 - **Rebuild indices asks before it runs.** It swaps each folder's index
   for a blank one, so search finds nothing until Refresh index runs again,
   and a single click on the menu entry used to start it. A dialog now names
@@ -633,7 +657,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `summary_tokens_total` and `summary_estimated_cost_cents_total` now, each
   carrying a `provider` label. The old `openai_summary_*` names are gone, so a
   Grafana query matching them has to be updated
-- The 503 body and the toast that explain a missing key name both variables
+- The 503 body that explains a missing key names both variables
   instead of `OPENAI_API_KEY` alone
 
 ### Fixed

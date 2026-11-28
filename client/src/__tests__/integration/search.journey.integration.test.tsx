@@ -104,6 +104,11 @@ describe('search journey — real user, real backend, fake Elasticsearch', () =>
       { timeout: 15_000 },
     );
     expect(await screen.findByText('Deep test description.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    // The summary is made on a click; the button shows once the details and
+    // then the summary read have answered
+    await page.user.click(
+      await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 }),
+    );
     expect(await screen.findByText('Fake summary.', undefined, { timeout: 10_000 })).toBeInTheDocument();
 
     // 5. The top bar back link returns to the bare list.

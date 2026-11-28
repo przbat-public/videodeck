@@ -111,7 +111,7 @@ Najważniejsze zmienne:
 | `VIDEOS_FOLDER_PATH`  | jeden lub więcej folderów do skanowania (oddziel `;` lub `,`)                    |
 | `ELASTICSEARCH_URL`   | adres Elasticsearch                                                              |
 | `API_TOKEN`           | token bearer chroniący `/api`; ustaw przed wystawieniem serwera poza loopback    |
-| `OPENAI_API_KEY`      | włącza streszczenia AI (`GET /api/videos/:id/summary`)                           |
+| `OPENAI_API_KEY`      | włącza streszczenia AI, robione na żądanie (`POST /api/videos/:id/summary`)      |
 | `DEEPSEEK_API_KEY`    | liczy te streszczenia na DeepSeeku; `SUMMARY_PROVIDER` przypina providera        |
 
 Streszczenia włącza dowolny z tych kluczy, a dodanie klucza DeepSeeka jest
@@ -203,9 +203,9 @@ z `EXTENSION_ORIGINS`, gdy jest ustawione) i `CORS_ORIGINS`. Strona z każdej
 innej witryny nie wywoła reindeksu ani nie dopisze zadań do kolejki, więc
 wpisuj tam tylko to, co sam uruchamiasz. Link albo obrazek nie wysyła
 `Origin` wcale, a jego GET trafia do sprawdzenia tokenu tak jak żądanie
-curl. Strona nie odczyta odpowiedzi, ale w tej wersji GET streszczenia
-wciąż generuje streszczenie, którego nie ma jeszcze w cache, a dostawca
-nalicza za nie opłatę.
+curl. Strona nie odczyta odpowiedzi, a GET streszczenia tylko czyta: zwraca
+zapisane streszczenie albo mówi, że go nie ma. Nowe powstaje dopiero po
+żądaniu POST, które wysyła przycisk „Wygeneruj streszczenie".
 
 Dodatkowe zabezpieczenia:
 

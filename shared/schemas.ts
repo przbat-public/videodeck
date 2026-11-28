@@ -223,10 +223,27 @@ export const CommentsResponseSchema = z.object({
   offset: z.number(),
 });
 
-export const VideoSummaryResponseSchema = z.object({
+/**
+ * A summary as the POST answers it, and as the GET answers a stored one.
+ * `truncated` is present, and true, when the subtitle text was cut to fit the
+ * model's input budget. A POST also sets it on an answer the model cut off at
+ * its output limit, which is returned but never stored.
+ */
+export const VideoSummaryReadySchema = z.object({
+  status: z.literal('ready'),
   summary: z.string(),
   truncated: z.literal(true).optional(),
 });
+
+/**
+ * GET /api/videos/:identifier/summary. The GET only reads and never calls a
+ * provider: it answers the stored summary, or `none` with `canGenerate`,
+ * whether a POST could make one now (a provider is configured).
+ */
+export const VideoSummaryResponseSchema = z.discriminatedUnion('status', [
+  VideoSummaryReadySchema,
+  z.object({ status: z.literal('none'), canGenerate: z.boolean() }),
+]);
 
 export const ReindexStatusSchema = z.object({
   running: z.boolean(),
@@ -644,6 +661,7 @@ export type SearchResponse = z.infer<typeof SearchResponseSchema>;
 export type CategoriesResponse = z.infer<typeof CategoriesResponseSchema>;
 export type VideoDetailsResponse = z.infer<typeof VideoDetailsResponseSchema>;
 export type CommentsResponse = z.infer<typeof CommentsResponseSchema>;
+export type VideoSummaryReady = z.infer<typeof VideoSummaryReadySchema>;
 export type VideoSummaryResponse = z.infer<typeof VideoSummaryResponseSchema>;
 export type ReindexStatus = z.infer<typeof ReindexStatusSchema>;
 export type RecreateIndicesStatus = z.infer<typeof RecreateIndicesStatusSchema>;
