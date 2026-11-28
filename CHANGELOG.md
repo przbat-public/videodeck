@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A summary provider the server cannot reach no longer passes for an
+  Elasticsearch outage.** Its socket error took the cluster's path: a 503
+  that named Elasticsearch, the outage banner, and index reads refused for
+  a few seconds. The summary request now answers a plain 500 instead
 - **A stored summary outlasts a subtitle that only moved in time.** File
   times alone decided whether a summary was current, so an update that
   re-timed the cues, or a subtitle copied without its times, made the

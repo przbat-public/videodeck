@@ -198,7 +198,7 @@ export interface GeneratedSummary {
   truncated: boolean;
 }
 
-/** In-flight generations by summary file path — deduplicates concurrent calls */
+/** Running summary passes by summary file path (the cache read, then a provider call when needed): concurrent POSTs share one */
 const inFlight = new Map<string, Promise<GeneratedSummary>>();
 
 /** Tests reset the map between cases (nothing to do when a promise settled) */
@@ -341,7 +341,7 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
 
   const pending = inFlight.get(summaryFilePath);
   if (pending) {
-    logger.info(`Summary for ${baseName}: joining the in-flight summary call`);
+    logger.info(`Summary for ${baseName}: joining the summary request already running for it`);
     return pending;
   }
 

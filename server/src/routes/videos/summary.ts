@@ -6,6 +6,7 @@ import {
   readCachedSummary,
   SummaryUnavailableError,
 } from '../../services/summaryService';
+import { logger } from '../../utils/logger';
 import { stripUndefined } from '../../utils/objectUtils';
 import type { RouteHandler } from '../http';
 import { findVideo } from './helpers';
@@ -73,6 +74,10 @@ export const createSummary: RouteHandler<{ identifier: string }, VideoSummaryRea
       res.status(503).json({ error: 'Summaries are disabled — set OPENAI_API_KEY or DEEPSEEK_API_KEY on the server' });
       return;
     }
-    throw error;
+    // Answered here, not by the error handler: a provider the server cannot
+    // reach throws a socket error in its cause chain, which that handler reads
+    // as Elasticsearch down, answering 503 and refusing index reads for a while
+    logger.error(`Summary generation failed for ${req.params.identifier} [${String(res.locals.requestId)}]:`, error);
+    res.status(500).json({ error: 'Summary generation failed' });
   }
 };

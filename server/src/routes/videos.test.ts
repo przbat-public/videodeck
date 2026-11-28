@@ -25,6 +25,7 @@ import {
   getVideoByVideoId,
   isRecreateIndicesRunning,
   listChannelsByFolder,
+  noteElasticsearchUnavailable,
   recreateAllIndices,
 } from '../services/elasticsearchService';
 import { getFolderPathsForCategory, listCategories, listChannelFolders } from '../services/folderConfig';
@@ -1044,6 +1045,23 @@ describe('videos router', () => {
       });
     });
 
+    it('answers a provider it cannot reach with a 500 of its own, never the Elasticsearch outage', async () => {
+      // The SDK wraps the socket error in a cause chain, the shape the error
+      // handler reads as an unreachable cluster: that answered 503 with the
+      // outage code and refused every index read for the next few seconds
+      mockedGetVideoByBaseName.mockResolvedValue(SUMMARY_VIDEO);
+      const socket = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59321'), { code: 'ECONNREFUSED' });
+      mockedGenerateSummary.mockRejectedValue(
+        new Error('Connection error.', { cause: new TypeError('fetch failed', { cause: socket }) }),
+      );
+
+      const response = await request(app).post('/api/videos/20231201_TestVideo/summary');
+
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: 'Summary generation failed' });
+      expect(noteElasticsearchUnavailable).not.toHaveBeenCalled();
+    });
+
     it('should return 404 when video is not found', async () => {
       mockedGetVideoByBaseName.mockResolvedValue(null);
       mockedGetVideoByVideoId.mockResolvedValue(null);
@@ -1073,9 +1091,7 @@ describe('videos router', () => {
       const response = await request(app).post('/api/videos/20231201_TestVideo/summary');
 
       expect(response.status).toBe(500);
-      expect(response.body).toEqual({
-        error: 'Internal server error',
-      });
+      expect(response.body).toEqual({ error: 'Summary generation failed' });
     });
   });
 
