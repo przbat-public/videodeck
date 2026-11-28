@@ -98,7 +98,8 @@ describe('VideoSummary', () => {
     const summary = await screen.findByText('Video is about hedgehogs.');
     expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
     // The button went with the request, so focus moves to what it brought
-    expect(document.activeElement).toBe(summary);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toContainElement(summary);
     expect(busy).toHaveAttribute('aria-busy', 'false');
     expect(busy).toContainElement(summary);
     expect(screen.getByRole('status')).toBe(status);
@@ -128,6 +129,52 @@ describe('VideoSummary', () => {
 
     expect(await screen.findByText('Short summary.')).toBeInTheDocument();
     expect(screen.getByText(i18n.t('video.summaryTruncated'))).toBeInTheDocument();
+  });
+
+  it('reads the truncation notice together with the summary it focuses', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
+    fetchMock.mockResolvedValueOnce(json({ status: 'ready', summary: 'Short summary.', truncated: true }));
+    const user = userEvent.setup();
+
+    render(<VideoSummary baseName="video1" subtitlePath="video1.vtt" />);
+    await user.click(await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }));
+
+    const summary = await screen.findByText('Short summary.');
+    // What holds focus is what a screen reader reads out: the qualifier too
+    expect(document.activeElement).toContainElement(summary);
+    expect(document.activeElement).toContainElement(screen.getByText(i18n.t('video.summaryTruncated')));
+  });
+
+  it.each([
+    ['a summary', json({ status: 'ready', summary: 'Video is about hedgehogs.' })],
+    ['a failure', json({ error: 'boom' }, 500)],
+  ])('leaves focus on the control the user moved to before %s arrived', async (_answer, reply) => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
+    let answer: (response: MockResponse) => void = () => undefined;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<MockResponse>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+
+    render(
+      <>
+        <VideoSummary baseName="video1" subtitlePath="video1.vtt" />
+        <button type="button">Play</button>
+      </>,
+    );
+    await user.click(await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }));
+    // The provider can take a minute, and the user moves on, to the player say
+    const elsewhere = screen.getByRole('button', { name: 'Play' });
+    elsewhere.focus();
+    answer(reply);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    });
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('shows a compact error when generating fails and keeps the button', async () => {
