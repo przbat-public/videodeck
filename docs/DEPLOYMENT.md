@@ -62,8 +62,8 @@ points at `http://<host>:3001`.
    ids in `EXTENSION_ORIGINS` once that is set) and `CORS_ORIGINS`. These
    three settings go in the same `.env`, and the stack passes them to the
    server. A link or an image sends no `Origin`, so its GET reaches the token
-   check, and nginx adds the token; in this version a summary GET still
-   generates a summary that is not cached yet. Behind a plain-HTTP proxy of
+   check, and nginx adds the token. A summary GET only reads: a new one
+   takes the POST the video page sends. Behind a plain-HTTP proxy of
    your own, in front of the `client` container or in its place, pass the
    browser's `Host` on (nginx `proxy_set_header Host $host`, Apache
    `ProxyPreserveHost On`), so the server's DNS-rebinding guard sees the name

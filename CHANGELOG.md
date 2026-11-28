@@ -324,6 +324,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A summary is made only when you ask for one.** A video page sent its
+  subtitles to the provider whenever no summary was stored, so the first
+  view of every video was billed, a server without a key showed an error on
+  each view, and on a plain-HTTP LAN address a link or an image on any other
+  site could start that paid call. Viewing now only reads:
+  `GET /api/videos/:id/summary` answers `ready` with the stored text, or
+  `none` and whether a `POST` could make one (`canGenerate`). The Generate
+  summary button sends that `POST`, which writes the summary to disk for
+  every later view, and its progress and errors show in the section instead
+  of toasts. A script that created summaries through the GET has to POST
+  instead
 - **Rebuild indices asks before it runs.** It swaps each folder's index
   for a blank one, so search finds nothing until Refresh index runs again,
   and a single click on the menu entry used to start it. A dialog now names

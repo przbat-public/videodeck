@@ -187,19 +187,78 @@ describe('deep server integration (real app, fake external world)', () => {
     expect(details.body.details.channelName).toBe('Deep test channel');
     expect(details.body.details.subtitles).toHaveLength(1);
 
-    // Summary: the real pipeline reads the subtitle file and calls the mock
-    // OpenAI server; the result lands in the disk cache. The mock server is
-    // shared by the whole file, so the count starts where this test finds it
-    // (the fallback-chain test below makes two calls of its own).
+    // Summary: a GET only reads, so the summary comes from a POST, which runs
+    // the real pipeline (reads the subtitle file, calls the mock OpenAI server,
+    // stores the result). The mock server is shared by the whole file, so the
+    // count starts where this test finds it (the fallback-chain test below
+    // makes two calls of its own).
     const callsBefore = env.mockOpenai.requests.length;
-    const first = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
-    expect(first.body.summary).toBe('Fake summary.');
+    const made = await env.agent.post(`/api/videos/${baseName}/summary`).expect(200);
+    expect(made.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
     expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
     expect(env.mockOpenai.requests.at(callsBefore)?.prompt).toContain('Deep test subtitle line.');
 
-    const second = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
-    expect(second.body.summary).toBe('Fake summary.');
-    expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1); // cache hit — no second call
+    const read = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
+    expect(read.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+
+    // A POST on a current cache bills nothing
+    const again = await env.agent.post(`/api/videos/${baseName}/summary`).expect(200);
+    expect(again.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
+
+    // A stored summary needs no provider
+    const keyBefore = process.env.OPENAI_API_KEY ?? '';
+    process.env.OPENAI_API_KEY = '';
+    try {
+      const stored = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
+      expect(stored.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+    } finally {
+      process.env.OPENAI_API_KEY = keyBefore;
+    }
+  });
+
+  it('a page view only reads the summary', async () => {
+    const folderPath = await env.seedFolder('summary-read-only', videoFiles('vid0000ro01', 'Tylko odczyt'));
+    env.setFolders('summary-read-only');
+    await env.agent.post('/api/videos/refreshCache').expect(202);
+    await waitForRefreshIdle();
+    const stem = '20260101_Tylko odczyt';
+    const url = `/api/videos/${encodeURIComponent(stem)}/summary`;
+    const callsBefore = env.mockOpenai.requests.length;
+
+    // A link or an image on any website can send this GET without an Origin,
+    // so it never starts a paid call
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'none', canGenerate: true });
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore);
+    expect(existsSync(`${folderPath}/${stem}.summary.txt`)).toBe(false);
+
+    const keyBefore = process.env.OPENAI_API_KEY ?? '';
+    process.env.OPENAI_API_KEY = '';
+    try {
+      // Without a provider the read still answers, never the POST's 503
+      expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'none', canGenerate: false });
+    } finally {
+      process.env.OPENAI_API_KEY = keyBefore;
+    }
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore);
+  });
+
+  it('refuses a summary POST a foreign page sends without Sec-Fetch-Site', async () => {
+    // The POST is the request that costs money, so on a plain-HTTP LAN address
+    // it stays behind the Origin rule: a foreign page's form names its own origin
+    const folderPath = await env.seedFolder('summary-forged', videoFiles('vid0000fg01', 'Podrobiony formularz'));
+    env.setFolders('summary-forged');
+    await env.agent.post('/api/videos/refreshCache').expect(202);
+    await waitForRefreshIdle();
+    const stem = '20260101_Podrobiony formularz';
+    const url = `/api/videos/${encodeURIComponent(stem)}/summary`;
+    const callsBefore = env.mockOpenai.requests.length;
+
+    const forged = await env.agent.post(url).set('Origin', 'http://evil.example').type('form').send('');
+
+    expect(forged.status).toBe(403);
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore);
+    expect(existsSync(`${folderPath}/${stem}.summary.txt`)).toBe(false);
   });
 
   it('runs the same pipeline on DeepSeek when its key appears, without a restart', async () => {
@@ -214,7 +273,7 @@ describe('deep server integration (real app, fake external world)', () => {
     process.env.DEEPSEEK_API_KEY = 'test-key';
     try {
       const baseName = encodeURIComponent('20260101_Streszczenia na DeepSeeku');
-      const response = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
+      const response = await env.agent.post(`/api/videos/${baseName}/summary`).expect(200);
 
       expect(response.body.summary).toBe('Fake summary.');
       const call = env.mockOpenai.requests.at(-1);
@@ -245,7 +304,7 @@ describe('deep server integration (real app, fake external world)', () => {
     process.env.DEEPSEEK_MODEL = 'deepseek-flash:high';
     try {
       const baseName = encodeURIComponent('20260101_Wysiłek rozumowania');
-      await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
+      await env.agent.post(`/api/videos/${baseName}/summary`).expect(200);
 
       const call = env.mockOpenai.requests.at(-1);
       expect(call?.model).toBe('deepseek-flash');
@@ -393,6 +452,7 @@ describe('deep server integration (real app, fake external world)', () => {
       const callsBefore = env.mockOpenai.requests.length;
 
       const statuses: Record<string, number[]> = {};
+      const generated: Record<string, unknown> = {};
       for (const id of Object.keys(planted)) {
         const row: number[] = [];
         for (const route of [
@@ -403,16 +463,24 @@ describe('deep server integration (real app, fake external world)', () => {
         ]) {
           row.push((await env.agent.get(route)).status);
         }
+        // The POST that makes a summary resolves the video the same way
+        const post = await env.agent.post(`/api/videos/${id}/summary`);
+        row.push(post.status);
+        generated[id] = post.body;
         statuses[id] = row;
       }
 
       expect(statuses).toEqual({
-        secret: [404, 404, 404, 404],
-        plantroot01: [404, 404, 404, 404],
-        plantstem01: [404, 404, 404, 404],
-        plantarray1: [404, 404, 404, 404],
-        plantsubs01: [404, 404, 404, 404],
+        secret: [404, 404, 404, 404, 404],
+        plantroot01: [404, 404, 404, 404, 404],
+        plantstem01: [404, 404, 404, 404, 404],
+        plantarray1: [404, 404, 404, 404, 404],
+        plantsubs01: [404, 404, 404, 404, 404],
       });
+      // The route's own 404, not the catch-all's 'Not found'
+      expect(generated).toEqual(
+        Object.fromEntries(Object.keys(planted).map((id) => [id, { error: 'Video not found' }])),
+      );
       expect(env.mockOpenai.requests.slice(callsBefore).map((call) => call.prompt)).toEqual([]);
       expect(existsSync(`${outside}/secret.summary.txt`)).toBe(false);
       expect(existsSync(`${lib}/20260101_Legit.summary.txt`)).toBe(false);
@@ -628,7 +696,7 @@ describe('deep server integration (real app, fake external world)', () => {
     env.mockOpenai.rateLimitModel('gpt-4o');
     try {
       const response = await env.agent
-        .get(`/api/videos/${encodeURIComponent('20260101_Historia filmu')}/summary`)
+        .post(`/api/videos/${encodeURIComponent('20260101_Historia filmu')}/summary`)
         .expect(200);
       expect(response.body.summary).toBe('Fake summary.');
       // The env is shared across tests: this test's own two calls are the last ones

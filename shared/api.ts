@@ -60,6 +60,7 @@ export type {
   VideoFilesState,
   VideoListItem,
   VideoStateResponse,
+  VideoSummaryReady,
   VideoSummaryResponse,
 } from './schemas';
 

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { ChannelsResponse } from '@videodeck/shared/api';
-import { ChannelsResponseSchema, SearchResponseSchema } from '@videodeck/shared/schemas';
+import { ChannelsResponseSchema, SearchResponseSchema, VideoSummaryResponseSchema } from '@videodeck/shared/schemas';
 
 /** One video for the mocked search responses */
 export interface E2eVideo {
@@ -173,7 +173,19 @@ export async function mockApi(page: Page, handlers: MockApiHandlers = {}): Promi
     };
     await route.fulfill(json(body));
   });
-  await context.route('**/api/videos/**/summary', (route) => route.fulfill(json({ summary: 'Streszczenie E2E' })));
+  await context.route('**/api/videos/**/summary', async (route) => {
+    // A GET reads what is stored, nothing here; the button's POST makes it
+    const body =
+      route.request().method() === 'POST'
+        ? { status: 'ready', summary: 'Streszczenie E2E' }
+        : { status: 'none', canGenerate: true };
+    // Same contract check as the search fixture above, for the same reason
+    const parsed = VideoSummaryResponseSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new Error(`e2e summary fixture does not match the contract: ${parsed.error.message}`);
+    }
+    await route.fulfill(json(parsed.data));
+  });
   await context.route('**/api/videos/**/comments**', (route) =>
     route.fulfill(
       json({

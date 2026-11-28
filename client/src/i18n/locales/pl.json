@@ -133,6 +133,10 @@
     "summaryTitle": "Streszczenie",
     "invalidId": "Nieprawidłowy identyfikator filmu",
     "summaryTruncated": "To streszczenie powstało na podstawie skróconych napisów — tekst źródłowy był zbyt długi dla modelu.",
+    "summaryGenerate": "Wygeneruj streszczenie",
+    "summaryGenerating": "Generowanie streszczenia...",
+    "summaryFailed": "Nie udało się wygenerować streszczenia",
+    "summaryUnavailable": "Streszczenia są wyłączone: ustaw OPENAI_API_KEY albo DEEPSEEK_API_KEY na serwerze",
     "noThumbnail": "Brak miniatury",
     "play": "Odtwórz",
     "resumeFrom": "Wznów od {{time}}",
@@ -284,16 +288,12 @@
     "skipped": "Pominięto {{count}}: {{reason}}",
     "searchFailed": "Nie udało się wyszukać filmów: {{message}}",
     "enqueueFailed": "Nie udało się dodać do kolejki",
-    "summaryFailed": "Nie udało się wygenerować streszczenia",
     "recreateStarting": "Rozpoczynanie odbudowy indeksów...",
     "recreateAlreadyRunning": "Odbudowa indeksów już trwa — czekam na jej zakończenie",
     "recreateReindexRunning": "Trwa odświeżanie indeksu — odbudowę indeksów uruchom po jego zakończeniu",
     "recreateProgress": "Odbudowa indeksów: folder {{folder}}/{{total}}",
     "recreateDone": "Indeksy odbudowane (puste) — uruchom „Odśwież indeks”, żeby wypełnić je filmami",
-    "recreateFailed": "Odbudowa indeksów nie powiodła się.",
-    "summaryStarting": "Generowanie streszczenia...",
-    "summaryDone": "Streszczenie gotowe",
-    "summaryUnavailable": "Streszczenia są wyłączone — ustaw OPENAI_API_KEY albo DEEPSEEK_API_KEY na serwerze"
+    "recreateFailed": "Odbudowa indeksów nie powiodła się."
   },
   "errors": {
     "fetchStatus": "Nie udało się pobrać statusu",

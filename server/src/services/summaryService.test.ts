@@ -6,10 +6,12 @@ import { at } from '../test-utils';
 import { logger } from '../utils/logger';
 import {
   activeGenerationCount,
+  canGenerateSummary,
   estimateTokenCount,
   extractTextFromVttSubtitles,
   generateSummary,
   isRateLimitError,
+  readCachedSummary,
   resetInFlightSummaries,
   resetSummarySemaphore,
   SummaryUnavailableError,
@@ -123,6 +125,17 @@ const mockFileHandle = {
   sync: vi.fn<() => Promise<void>>(),
   close: vi.fn<() => Promise<void>>(),
 };
+
+/** fs.readFile answers by path, and a path not listed rejects as a missing file */
+function mockFiles(files: Readonly<Record<string, string>>): void {
+  mockedFs.readFile.mockImplementation(async (target) => {
+    const content = files[String(target)];
+    if (content === undefined) {
+      throw Object.assign(new Error(`ENOENT: no such file or directory, open '${String(target)}'`), { code: 'ENOENT' });
+    }
+    return content;
+  });
+}
 
 describe('extractTextFromVttSubtitles', () => {
   it('keeps only the spoken text', () => {
@@ -776,5 +789,100 @@ This is a test subtitle`;
       expect.objectContaining({ labels: { provider: 'deepseek', model: 'deepseek-flash' } }),
     );
     infoSpy.mockRestore();
+  });
+});
+
+describe('readCachedSummary', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    // No key at all: the GET needs none
+    clearProviderEnv();
+    mockedFs.realpath.mockImplementation((p) => Promise.resolve(String(p)));
+    mockedFs.stat.mockImplementation(async (p) => ({ mtimeMs: String(p).includes('.summary') ? 999 : 1 }) as never);
+  });
+
+  it('reads a current summary and its marker without a provider or a write', async () => {
+    mockFiles({ [SUMMARY_PATH]: '  Cached summary\n', [TRUNCATED_MARKER_PATH]: '1' });
+
+    await expect(readCachedSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: true });
+
+    expect(MockedOpenAI).not.toHaveBeenCalled();
+    expect(mockOpenAIInstance.chat.completions.create).not.toHaveBeenCalled();
+    expect(mockedFs.readFile).not.toHaveBeenCalledWith(SUBTITLE_PATH, 'utf-8');
+    for (const write of [
+      mockedFs.open,
+      mockedFs.rename,
+      mockedFs.rm,
+      mockedFs.unlink,
+      mockedFs.utimes,
+      mockedFs.writeFile,
+    ]) {
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
+  it('reads none for a missing or an empty summary', async () => {
+    // A key, so a read that fell through to generation would reach for the subtitle
+    process.env.OPENAI_API_KEY = 'k';
+    mockFiles({});
+    await expect(readCachedSummary(INPUT)).resolves.toBeNull();
+
+    mockFiles({ [SUMMARY_PATH]: '  \n' });
+    await expect(readCachedSummary(INPUT)).resolves.toBeNull();
+
+    expect(mockedFs.readFile).not.toHaveBeenCalledWith(SUBTITLE_PATH, 'utf-8');
+    expect(mockOpenAIInstance.chat.completions.create).not.toHaveBeenCalled();
+  });
+
+  it('reads none for a summary older than its subtitle', async () => {
+    mockedFs.stat.mockImplementation(async (p) => ({ mtimeMs: String(p).includes('.summary') ? 1 : 2 }) as never);
+    mockFiles({ [SUMMARY_PATH]: 'Stale summary' });
+
+    await expect(readCachedSummary(INPUT)).resolves.toBeNull();
+  });
+
+  it('reads none when the subtitle cannot be resolved', async () => {
+    mockedFs.realpath.mockImplementation(async (p) => {
+      if (String(p) === SUBTITLE_PATH) {
+        throw Object.assign(new Error(`ENOENT: no such file or directory, realpath '${SUBTITLE_PATH}'`), {
+          code: 'ENOENT',
+        });
+      }
+      return String(p);
+    });
+    mockFiles({ [SUMMARY_PATH]: 'Cached summary' });
+
+    await expect(readCachedSummary(INPUT)).resolves.toBeNull();
+  });
+
+  it('reads none for a stem that is not one path segment, without touching the disk', async () => {
+    // The stem stays inside the folder on purpose: one that climbs out ('../x')
+    // is refused by the containment check before realpath runs, guard or not
+    mockFiles({ '/test/videos/sub/x.summary.txt': 'Planted summary' });
+
+    await expect(readCachedSummary({ ...INPUT, baseName: 'sub/x' })).resolves.toBeNull();
+
+    expect(mockedFs.realpath).not.toHaveBeenCalled();
+    expect(mockedFs.stat).not.toHaveBeenCalled();
+    expect(mockedFs.readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('canGenerateSummary', () => {
+  beforeEach(clearProviderEnv);
+
+  it('follows the provider configuration', () => {
+    process.env.OPENAI_API_KEY = 'k';
+    expect(canGenerateSummary()).toBe(true);
+
+    delete process.env.OPENAI_API_KEY;
+    expect(canGenerateSummary()).toBe(false);
+
+    process.env.OPENAI_API_KEY = 'k';
+    process.env.SUMMARY_PROVIDER = 'deepseek';
+    expect(canGenerateSummary()).toBe(false);
+
+    process.env.DEEPSEEK_API_KEY = 'd';
+    expect(canGenerateSummary()).toBe(true);
   });
 });

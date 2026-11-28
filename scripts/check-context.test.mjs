@@ -266,3 +266,26 @@ test('every `symbol` in `path` a doc names is found in that file', () => {
   assert.ok(checked > 0, 'no doc names a `symbol` in `path`: the pattern no longer matches the docs');
   assert.deepEqual([...new Set(stale)], [], 'these docs name a symbol the file they point at does not contain');
 });
+
+test('the docs that set OPENAI_API_KEY point a new summary at the POST', () => {
+  // A summary GET only reads (server/src/routes/videos/summary.ts), and these
+  // four places told the reader the GET is what the key turns on.
+  /** @type {string[]} */
+  const stale = [];
+  for (const file of ['README.md', 'docs/README.pl.md', 'docs/INSTALL.md', 'server/.env.example']) {
+    const lines = readFileSync(path.join(ROOT, file), 'utf-8').split('\n');
+    const at = lines.findIndex((line) => line.includes('OPENAI_API_KEY'));
+    assert.ok(at >= 0, `${file} no longer documents OPENAI_API_KEY`);
+    let start = at;
+    while (start > 0 && (lines[start - 1] ?? '').startsWith('#')) start -= 1;
+    const block = lines.slice(start, at + 1).join(' ');
+    if (!block.includes('POST /api/videos/:id/summary') || block.includes('GET /api/videos/:id/summary')) {
+      stale.push(file);
+    }
+  }
+  assert.deepEqual(
+    stale,
+    [],
+    'these files tie OPENAI_API_KEY to the summary GET, which only reads; the POST makes a summary',
+  );
+});

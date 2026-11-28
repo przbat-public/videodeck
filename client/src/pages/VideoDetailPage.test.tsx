@@ -29,19 +29,26 @@ const json = (body: unknown, status = 200): MockResponse => ({
   json: async () => body,
 });
 
-function installFetch(handlers: { details?: () => MockResponse } = {}): FetchMock {
+function installFetch(handlers: { details?: () => MockResponse; summary?: () => MockResponse } = {}): FetchMock {
   const fetchMock: FetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/details')) {
       return handlers.details?.() ?? json({ details });
     }
     if (url.endsWith('/summary')) {
-      return json({ summary: 'Hedgehogs are nocturnal.' });
+      // The GET reads what is stored (nothing, unless the test says so); the button's POST makes it
+      return init?.method === 'POST'
+        ? json({ status: 'ready', summary: 'Hedgehogs are nocturnal.' })
+        : (handlers.summary?.() ?? json({ status: 'none', canGenerate: true }));
     }
     throw new Error(`Unexpected fetch: ${init?.method ?? 'GET'} ${url}`);
   });
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   return fetchMock;
 }
+
+/** The summary POSTs the page has sent so far */
+const summaryPosts = (fetchMock: FetchMock) =>
+  fetchMock.mock.calls.filter(([url, init]) => url.endsWith('/summary') && init?.method === 'POST');
 
 const renderPage = () =>
   render(
@@ -252,13 +259,32 @@ describe('VideoDetailPage', () => {
     expect(screen.queryByText(/polubień/)).toBeNull();
   });
 
-  it('shows the summary once it arrives', async () => {
-    installFetch({
+  it('generates the summary on a click, not on the view', async () => {
+    const fetchMock = installFetch({
       details: () => json({ details: { ...details, subtitlePath: 'hedgehogs.vtt' } }),
     });
     renderPage();
 
+    const button = await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') });
+    expect(summaryPosts(fetchMock)).toHaveLength(0);
+    expect(screen.queryByText('Hedgehogs are nocturnal.')).toBeNull();
+
+    await userEvent.setup().click(button);
+
     expect(await screen.findByText('Hedgehogs are nocturnal.')).toBeInTheDocument();
+    expect(summaryPosts(fetchMock)).toHaveLength(1);
+  });
+
+  it('shows a stored summary without a click', async () => {
+    const fetchMock = installFetch({
+      details: () => json({ details: { ...details, subtitlePath: 'hedgehogs.vtt' } }),
+      summary: () => json({ status: 'ready', summary: 'Stored hedgehog summary.' }),
+    });
+    renderPage();
+
+    expect(await screen.findByText('Stored hedgehog summary.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
+    expect(summaryPosts(fetchMock)).toHaveLength(0);
   });
 
   it('offers to page through the comments when more are known', async () => {

@@ -1,6 +1,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import type { DeepServerTestEnv } from '@videodeck/test-infra/deepServerTestEnv';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import i18n from '../../i18n';
 import { queryCardByTitle } from './drivers/searchDrivers';
 import { channelRow, fetchPlaylist, folderSection } from './drivers/statusDrivers';
 import { refreshCacheAndWait, renderApp } from './render-app';
@@ -47,12 +48,21 @@ describe('client integration — real backend', () => {
 
     searchPage.unmount();
 
-    // The detail page runs the real details endpoint (seeded info.json) and
-    // the real summary pipeline against the mock OpenAI server.
-    await renderApp('/video/deepE2e0001');
+    // The details come from the real endpoint (seeded info.json). A page view
+    // only reads the summary, and the button's POST runs the real pipeline
+    // against the mock OpenAI server.
+    const requestsBefore = env.mockOpenai.requests.length;
+    const detail = await renderApp('/video/deepE2e0001');
     await screen.findByRole('heading', { name: 'Głęboka integracja' });
     expect(await screen.findByText('Deep test description.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    const generate = await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 });
+    expect(env.mockOpenai.requests).toHaveLength(requestsBefore);
+    expect(screen.queryByText('Fake summary.')).toBeNull();
+
+    await detail.user.click(generate);
+
     expect(await screen.findByText('Fake summary.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    expect(env.mockOpenai.requests).toHaveLength(requestsBefore + 1);
     expect(screen.getByTestId('video-player').getAttribute('src')).toMatch(
       /\/api\/videos\/file\/20260101_G%C5%82%C4%99boka%20integracja\.mp4\?folder=/,
     );

@@ -7,6 +7,8 @@ import {
   SearchResponseSchema,
   VideoCommentSchema,
   VideoDetailsResponseSchema,
+  VideoSummaryReadySchema,
+  VideoSummaryResponseSchema,
 } from '@videodeck/shared/schemas';
 
 /**
@@ -174,5 +176,21 @@ describe('response shapes', () => {
     expect(() =>
       FolderSummariesResponseSchema.parse({ summaries: { '/videos/a': { ...summary, videos: 1.5 } } }),
     ).toThrow();
+  });
+
+  it('reads a summary answer as ready or none by its status', () => {
+    expect(VideoSummaryResponseSchema.parse({ status: 'ready', summary: 'Text', truncated: true })).toEqual({
+      status: 'ready',
+      summary: 'Text',
+      truncated: true,
+    });
+    expect(VideoSummaryResponseSchema.parse({ status: 'none', canGenerate: false })).toEqual({
+      status: 'none',
+      canGenerate: false,
+    });
+    // The body a summary GET answered before it only read
+    expect(VideoSummaryResponseSchema.safeParse({ summary: 'Text' }).success).toBe(false);
+    expect(VideoSummaryResponseSchema.safeParse({ status: 'ready' }).success).toBe(false);
+    expect(VideoSummaryReadySchema.safeParse({ status: 'none', canGenerate: true }).success).toBe(false);
   });
 });

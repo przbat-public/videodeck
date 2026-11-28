@@ -4,6 +4,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import type { DeepServerTestEnv } from '@videodeck/test-infra/deepServerTestEnv';
 import { folderConfig, videoFiles } from '@videodeck/test-infra/deepServerTestEnv';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import i18n from '../../i18n';
 import { toast } from '../../test/toastMock';
 import { findCardByTitle, queryCardByTitle } from './drivers/searchDrivers';
 import { folderSection, runRowAction } from './drivers/statusDrivers';
@@ -113,8 +114,12 @@ describe('failure journeys — permanent errors, rate limits, broken dependencie
   it('walks the model fallback chain when the primary model is rate limited', async () => {
     env.mockOpenai.rateLimitModel('gpt-4o');
     try {
-      await renderApp('/video/deepE2e0003');
+      const page = await renderApp('/video/deepE2e0003');
       await screen.findByRole('heading', { name: 'Nowoczesne kino' });
+      // A page view only reads; the button's POST runs the pipeline
+      await page.user.click(
+        await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 }),
+      );
       expect(await screen.findByText('Fake summary.', undefined, { timeout: 15_000 })).toBeInTheDocument();
 
       // The real summary pipeline retried with the next model in the chain;

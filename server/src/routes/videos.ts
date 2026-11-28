@@ -9,18 +9,19 @@ import {
   startRefresh,
 } from './videos/indexMaintenance';
 import { getCategories, getChannelNames, search } from './videos/search';
-import { getSummary } from './videos/summary';
+import { createSummary, getSummary } from './videos/summary';
 
 /**
  * Public surface of the video routes.
  *
  * The implementation lives in ./videos, split along seven seams: helpers (the
  * query parsers and the identifier lookup the read handlers share), search
- * (the search endpoint and its category and channel facets), summary (the
- * OpenAI summary), details (the metadata payload and its subtitle listing),
- * comments (one page of the comment tree), files (the only endpoint that reads
- * video bytes, with its allowlist and containment checks) and indexMaintenance
- * (the reindex and the index recreation, which share one running flag).
+ * (the search endpoint and its category and channel facets), summary (the AI
+ * summary, which a GET reads and a POST makes), details (the metadata payload
+ * and its subtitle listing), comments (one page of the comment tree), files
+ * (the only endpoint that reads video bytes, with its allowlist and
+ * containment checks) and indexMaintenance (the reindex and the index
+ * recreation, which share one running flag).
  *
  * What stayed here is the wiring, because the order of the registrations below
  * is behaviour: Express matches in registration order, so `/refreshCache/status`
@@ -44,6 +45,7 @@ router.get('/categories', getCategories);
 router.get('/channels', getChannelNames);
 router.get('/file/:filename', serveFile);
 router.get('/:identifier/summary', getSummary);
+router.post('/:identifier/summary', createSummary);
 router.get('/:identifier/comments', getComments);
 router.get('/:identifier/details', getDetails);
 

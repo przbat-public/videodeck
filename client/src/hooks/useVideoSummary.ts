@@ -1,100 +1,105 @@
-import { VideoSummaryResponseSchema } from '@videodeck/shared/schemas';
-import { useEffect, useReducer, useState } from 'react';
-import toast from 'react-hot-toast';
+import { VideoSummaryReadySchema, VideoSummaryResponseSchema } from '@videodeck/shared/schemas';
+import type { Dispatch } from 'react';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
 import i18n from '../i18n';
-import type { VideoSummaryState } from '../reducers/videoSummaryReducer';
+import type { VideoSummaryAction, VideoSummaryState } from '../reducers/videoSummaryReducer';
 import { initialState, VideoSummaryActionType, videoSummaryReducer } from '../reducers/videoSummaryReducer';
+import { ApiRequestError, apiGet, apiSend } from '../utils/apiClient';
+import type { ApiFailure } from '../utils/apiFailure';
 
-/** The distinct, actionable message shown when the server has no OpenAI key */
-function summaryUnavailableMessage(): string {
-  return i18n.t('toast.summaryUnavailable');
+/** Where this video's summary is read and made, and the signal that ends both with the page */
+interface SummaryTarget {
+  path: string;
+  signal: AbortSignal;
 }
 
-type SummaryFetchResult =
-  | { kind: 'success'; summary: string; truncated: boolean }
-  | { kind: 'unavailable'; message: string }
-  | { kind: 'quiet' };
+/**
+ * A refused POST: the missing key on the 503 that says so, the generic
+ * failure otherwise (a 503 with Elasticsearch down included)
+ */
+function generateFailure(failure: ApiFailure, status: number): string {
+  return status === 503 && !failure.elasticsearchDown
+    ? i18n.t('video.summaryUnavailable')
+    : i18n.t('video.summaryFailed');
+}
 
-/** One summary request, mapped to an outcome the effect can dispatch simply */
-async function requestSummary(baseName: string, signal: AbortSignal): Promise<SummaryFetchResult> {
-  const response = await fetch(`/api/videos/${encodeURIComponent(baseName)}/summary`, { signal });
-  if (response.status === 404) {
-    // No subtitle file for this video — nothing to summarize, not an error
-    return { kind: 'quiet' };
+/** The read on mount: the stored summary, or whether the button may offer one */
+async function readSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummaryAction>): Promise<void> {
+  dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_START });
+  try {
+    const answer = await apiGet(target.path, VideoSummaryResponseSchema, {
+      signal: target.signal,
+      failureMessage: () => i18n.t('errors.loadSummary'),
+    });
+    dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: answer });
+  } catch (err) {
+    if (target.signal.aborted) {
+      return; // unmounted / superseded: nothing to report
+    }
+    // A 404 means no video or no subtitle file behind it: nothing to summarize, not an error
+    dispatch(
+      err instanceof ApiRequestError && err.status === 404
+        ? { type: VideoSummaryActionType.RESET }
+        : { type: VideoSummaryActionType.FETCH_SUMMARY_ERROR, payload: i18n.t('errors.loadSummary') },
+    );
   }
-  if (response.status === 503) {
-    // The server has no OPENAI_API_KEY configured — surface that
-    // specifically instead of the generic failure toast.
-    return { kind: 'unavailable', message: summaryUnavailableMessage() };
+}
+
+/** The button's bodiless POST: the summary it made, or why it failed */
+async function postSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummaryAction>): Promise<void> {
+  dispatch({ type: VideoSummaryActionType.GENERATE_SUMMARY_START });
+  try {
+    const answer = await apiSend('POST', target.path, VideoSummaryReadySchema, undefined, {
+      signal: target.signal,
+      failureMessage: generateFailure,
+    });
+    dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: answer });
+  } catch (err) {
+    if (target.signal.aborted) {
+      return; // unmounted / superseded: nothing to report
+    }
+    dispatch({
+      type: VideoSummaryActionType.FETCH_SUMMARY_ERROR,
+      payload: err instanceof ApiRequestError ? err.message : i18n.t('video.summaryFailed'),
+    });
   }
-  if (!response.ok) {
-    throw new Error(i18n.t('errors.loadSummary'));
-  }
-  const data = VideoSummaryResponseSchema.parse(await response.json());
-  return { kind: 'success', summary: data.summary, truncated: data.truncated === true };
 }
 
 interface UseVideoSummaryResult {
   state: VideoSummaryState;
-  /** True when the summary was generated from subtitles cut to the token limit */
-  truncated: boolean;
+  /** Ask the server to make the summary (the button); a page view never does */
+  generate: () => void;
 }
 
 /**
- * Fetch (and, when nothing is cached, generate) the AI summary of a video.
- * Quiet for videos without subtitles (404), loud about a disabled OpenAI key
- * (503 — a distinct, actionable message) and honest about truncation.
+ * The AI summary of a video. The mount only reads (GET): a stored summary
+ * shows at once, and without one the state says whether the server could make
+ * it. Only generate() makes one, with a bodiless POST. Progress and failures
+ * stay in the state for the section to show; no toasts.
  */
 export function useVideoSummary(baseName: string | undefined, subtitlePath: string | undefined): UseVideoSummaryResult {
   const [state, dispatch] = useReducer(videoSummaryReducer, initialState);
-  const [truncated, setTruncated] = useState(false);
+  const targetRef = useRef<SummaryTarget | null>(null);
 
   useEffect(() => {
     if (!baseName || !subtitlePath) {
       return;
     }
-
     const controller = new AbortController();
-    const fetchSummary = async () => {
-      const loadingToastId = toast.loading(i18n.t('toast.summaryStarting'));
-
-      try {
-        dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_START });
-        const result = await requestSummary(baseName, controller.signal);
-        switch (result.kind) {
-          case 'quiet':
-            dispatch({ type: VideoSummaryActionType.RESET });
-            toast.dismiss(loadingToastId);
-            return;
-          case 'unavailable':
-            dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_ERROR, payload: result.message });
-            toast.error(result.message, { id: loadingToastId });
-            return;
-          case 'success':
-            dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: result.summary });
-            setTruncated(result.truncated);
-            toast.success(i18n.t('toast.summaryDone'), { id: loadingToastId });
-            return;
-        }
-      } catch (err) {
-        if (controller.signal.aborted) {
-          return; // unmounted / superseded — nothing to report
-        }
-        const errorMessage = err instanceof Error ? err.message : i18n.t('errors.occurred');
-        dispatch({
-          type: VideoSummaryActionType.FETCH_SUMMARY_ERROR,
-          payload: errorMessage,
-        });
-
-        toast.error(i18n.t('toast.summaryFailed'), { id: loadingToastId });
-      }
-    };
-
-    void fetchSummary();
+    const current = { path: `/api/videos/${encodeURIComponent(baseName)}/summary`, signal: controller.signal };
+    targetRef.current = current;
+    void readSummary(current, dispatch);
     return () => {
       controller.abort();
+      targetRef.current = null;
     };
   }, [baseName, subtitlePath]);
 
-  return { state, truncated };
+  const generate = useCallback((): void => {
+    if (targetRef.current !== null) {
+      void postSummary(targetRef.current, dispatch);
+    }
+  }, []);
+
+  return { state, generate };
 }

@@ -138,7 +138,7 @@ DOWNLOAD_CONCURRENCY=2      # max. number of parallel yt-dlp downloads (default 
 UPDATE_CONCURRENCY=2        # max. number of parallel metadata updates (default 2, no per-folder limit)
 DOWNLOAD_MAX_ATTEMPTS=3     # how many times to retry a failed yt-dlp (30 s backoff; YouTube 429 etc.)
 LOG_LEVEL=info              # log level: info (default), warn, error, silent
-OPENAI_API_KEY=sk-REPLACE-ME  # key for AI summaries (GET /api/videos/:id/summary)
+OPENAI_API_KEY=sk-REPLACE-ME  # key for AI summaries, made on request (POST /api/videos/:id/summary)
 DEEPSEEK_API_KEY=sk-REPLACE-ME  # the same summaries on DeepSeek; with both keys set this one wins
 SUMMARY_PROVIDER=deepseek   # pin the provider: openai or deepseek (default: whichever key is present)
 DEEPSEEK_MODEL=deepseek-v4-pro:high  # model and reasoning effort as `name` or `name:effort` (default deepseek-flash)
@@ -155,7 +155,7 @@ RATE_LIMIT_WINDOW_MS=600000 # rate-limit window length in ms (default 10 minutes
 **Note:**
 
 - If Elasticsearch runs on a different host or port, update `ELASTICSEARCH_URL` accordingly.
-- **AI summaries run on OpenAI or DeepSeek.** Set one key and that provider answers; with both set DeepSeek wins, because adding its key is the switch. `SUMMARY_PROVIDER` pins the choice either way, and a pinned provider whose key is missing answers `503` instead of spending the other account. One provider call has a 60 s timeout, summaries are cached next to the subtitles as `<name>.summary.txt`, and the first request for a long video can take half a minute.
+- **AI summaries run on OpenAI or DeepSeek.** Set one key and that provider answers; with both set DeepSeek wins, because adding its key is the switch. `SUMMARY_PROVIDER` pins the choice either way, and a pinned provider whose key is missing answers `503` instead of spending the other account. Viewing costs nothing. Opening a video page reads the stored summary and calls no provider; pressing "Generate summary" (pl: „Wygeneruj streszczenie") sends the one `POST` that makes it, and a server without a key offers no such button. One provider call has a 60 s timeout, summaries are cached next to the subtitles as `<name>.summary.txt`, and making one for a long video can take half a minute.
 - **`DEEPSEEK_MODEL` picks the model and how hard it thinks.** The value is a model name, or `name:effort` where effort is `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. `deepseek-v4-pro:high` runs that model with thinking mode on at high effort; a bare `deepseek-flash` (the default) keeps thinking off, which is cheaper and enough for a summary, and `deepseek-flash:none` says so out loud. DeepSeek folds the words into three levels, so `low` and `minimal` are the same request. A colon that is not one of those words stays inside the model name, which leaves room for gateway tags like `qwen3:32b`.
 - If you use Docker and get a "Cannot connect to the Docker daemon" error, make sure Docker Desktop is running.
 - After starting the server for the first time, you must manually call the `POST /api/videos/refreshCache` endpoint to index videos into Elasticsearch (this may take a while depending on the number of videos). The same applies, without `onlyMissing`, after an upgrade that changes the index mapping or analysis: the boot log then names each folder whose index predates it (see [docs/API.md](API.md)).

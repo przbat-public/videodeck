@@ -117,6 +117,10 @@
     "summaryTitle": "Summary",
     "invalidId": "Invalid video identifier",
     "summaryTruncated": "This summary was generated from truncated subtitles — the source text was too long for the model.",
+    "summaryGenerate": "Generate summary",
+    "summaryGenerating": "Generating summary...",
+    "summaryFailed": "Failed to generate a summary",
+    "summaryUnavailable": "Summaries are disabled: set OPENAI_API_KEY or DEEPSEEK_API_KEY on the server",
     "noThumbnail": "No thumbnail",
     "play": "Play",
     "resumeFrom": "Resume from {{time}}",
@@ -258,16 +262,12 @@
     "skipped": "Skipped {{count}}: {{reason}}",
     "searchFailed": "Failed to search videos: {{message}}",
     "enqueueFailed": "Failed to add to the queue",
-    "summaryFailed": "Failed to generate a summary",
     "recreateStarting": "Starting index rebuild...",
     "recreateAlreadyRunning": "Index rebuild already running — waiting for it to finish",
     "recreateReindexRunning": "The index refresh is running — start the index rebuild once it finishes",
     "recreateProgress": "Rebuilding indices: folder {{folder}}/{{total}}",
     "recreateDone": "Indices rebuilt (empty) — run \"Refresh index\" to fill them with videos",
-    "recreateFailed": "Index rebuild failed.",
-    "summaryStarting": "Generating summary...",
-    "summaryDone": "Summary ready",
-    "summaryUnavailable": "Summaries are disabled — set OPENAI_API_KEY or DEEPSEEK_API_KEY on the server"
+    "recreateFailed": "Index rebuild failed."
   },
   "errors": {
     "fetchStatus": "Failed to fetch status",
