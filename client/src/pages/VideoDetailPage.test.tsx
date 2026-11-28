@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { VideoDetails } from '@videodeck/shared/api';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -284,6 +284,26 @@ describe('VideoDetailPage', () => {
 
     expect(await screen.findByText('Stored hedgehog summary.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
+    expect(summaryPosts(fetchMock)).toHaveLength(0);
+  });
+
+  it('shows no summary section when the server has no provider', async () => {
+    const fetchMock = installFetch({
+      details: () => json({ details: { ...details, subtitlePath: 'hedgehogs.vtt' } }),
+      summary: () => json({ status: 'none', canGenerate: false }),
+    });
+    renderPage();
+
+    expect(await screen.findByText('A talk about hedgehogs')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/api/videos/hedgehogs/summary', expect.anything());
+    });
+    // act waits a macrotask before it returns, so the read's answer is on screen by then
+    await act(async () => {
+      /* only the flush */
+    });
+
+    expect(screen.queryByRole('region', { name: i18n.t('video.summaryTitle') })).toBeNull();
     expect(summaryPosts(fetchMock)).toHaveLength(0);
   });
 

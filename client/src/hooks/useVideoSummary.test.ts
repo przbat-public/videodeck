@@ -23,6 +23,13 @@ function expectNoToast(): void {
   expect(toast.error).not.toHaveBeenCalled();
 }
 
+/** The 403 that server/src/routes/http.ts answers an unmarked write from an untrusted origin with */
+const FOREIGN_ORIGIN_REFUSAL = {
+  error: 'Forbidden',
+  message:
+    'Requests from another origin are not allowed. List its host in ALLOWED_HOSTS or the origin in CORS_ORIGINS.',
+};
+
 /** A fetch that never answers, and rejects the way the browser does once its signal aborts */
 function pendingUntilAborted(_url: string, init?: RequestInit): Promise<MockResponse> {
   return new Promise((_resolve, reject) => {
@@ -82,6 +89,16 @@ describe('useVideoSummary', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/videos/video1/summary', { signal: expect.any(AbortSignal) });
+  });
+
+  it('reads that a server without a provider offers no summary', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: false }));
+
+    const { result } = await renderRead();
+
+    expect(result.current.state.canGenerate).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectNoToast();
   });
 
   it('generate() sends a bodiless POST and shows the summary it made', async () => {
@@ -162,6 +179,48 @@ describe('useVideoSummary', () => {
     } finally {
       resetElasticsearchState();
     }
+  });
+
+  it.each([
+    { status: 403, body: FOREIGN_ORIGIN_REFUSAL, shown: FOREIGN_ORIGIN_REFUSAL.message },
+    {
+      status: 401,
+      body: { error: 'Unauthorized', message: 'Missing or invalid API token' },
+      shown: 'Missing or invalid API token',
+    },
+    { status: 429, body: { error: 'Too many requests' }, shown: 'Too many requests' },
+  ])('generate() shows what the guard said when the POST answers $status', async ({ status, body, shown }) => {
+    // The guard's text names the setting that lets the request in, as the other writes show it
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
+    fetchMock.mockResolvedValueOnce(json(body, status));
+    const { result } = await renderRead();
+
+    act(() => {
+      result.current.generate();
+    });
+    await waitFor(() => {
+      expect(result.current.state.generating).toBe(false);
+    });
+
+    expect(result.current.state.error).toBe(shown);
+    expect(result.current.state.canGenerate).toBe(true);
+    expectNoToast();
+  });
+
+  it('generate() keeps the generic failure for a refusal whose body says nothing', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
+    // A proxy's own 403 page: not the API's error shape
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 403, json: async () => '<html>Forbidden</html>' });
+    const { result } = await renderRead();
+
+    act(() => {
+      result.current.generate();
+    });
+    await waitFor(() => {
+      expect(result.current.state.generating).toBe(false);
+    });
+
+    expect(result.current.state.error).toBe(i18n.t('video.summaryFailed'));
   });
 
   it('generate() reports a failure inline and keeps the offer', async () => {

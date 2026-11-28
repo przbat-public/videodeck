@@ -1,5 +1,5 @@
 import type { JSX } from 'react';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVideoSummary } from '../hooks/useVideoSummary';
 import { Button } from './ui/Button';
@@ -18,12 +18,28 @@ interface VideoSummaryProps {
  * The status region is mounted with the section, empty until the button's
  * request runs: a live region created together with its text is not
  * announced, so the generating text has to appear inside one already there.
+ * It stays outside the busy part, the summary, error and button the request
+ * replaces: a screen reader may hold back every change inside a busy element
+ * until it clears, and the region's text would come and go unread.
  */
 export default function VideoSummary({ baseName, subtitlePath }: VideoSummaryProps): JSX.Element | null {
   const { t } = useTranslation();
   const headingId = useId();
   const { state, generate } = useVideoSummary(baseName, subtitlePath);
   const offerGenerate = state.summary === null && state.canGenerate;
+  const summaryRef = useRef<HTMLParagraphElement>(null);
+  const generateRef = useRef<HTMLButtonElement>(null);
+  const wasGeneratingRef = useRef(false);
+
+  // The request disables the button, and focus falls to the page body. Its
+  // answer gives focus a home: the summary it made, read out as it gets
+  // focus, or the button again for a retry. A read on mount moves nothing.
+  useEffect(() => {
+    if (wasGeneratingRef.current && !state.generating) {
+      (state.summary === null ? generateRef.current : summaryRef.current)?.focus();
+    }
+    wasGeneratingRef.current = state.generating;
+  }, [state.generating, state.summary]);
 
   // Nothing to show yet (the read is in flight) or ever (no subtitles, no provider)
   if (!subtitlePath || (state.summary === null && !offerGenerate && state.error === null)) {
@@ -31,20 +47,24 @@ export default function VideoSummary({ baseName, subtitlePath }: VideoSummaryPro
   }
 
   return (
-    <section className="video-summary-section" aria-labelledby={headingId} aria-busy={state.generating}>
+    <section className="video-summary-section" aria-labelledby={headingId}>
       <h2 id={headingId}>{t('video.summaryTitle')}</h2>
-      {state.summary !== null && (
-        <div className="summary-content">
-          <p>{state.summary}</p>
-          {state.truncated && <p className="summary-truncated-notice">{t('video.summaryTruncated')}</p>}
-        </div>
-      )}
-      {state.error !== null && <ErrorMessage compact>{state.error}</ErrorMessage>}
-      {offerGenerate && (
-        <Button onClick={generate} disabled={state.generating}>
-          {t('video.summaryGenerate')}
-        </Button>
-      )}
+      <div aria-busy={state.generating}>
+        {state.summary !== null && (
+          <div className="summary-content">
+            <p ref={summaryRef} tabIndex={-1}>
+              {state.summary}
+            </p>
+            {state.truncated && <p className="summary-truncated-notice">{t('video.summaryTruncated')}</p>}
+          </div>
+        )}
+        {state.error !== null && <ErrorMessage compact>{state.error}</ErrorMessage>}
+        {offerGenerate && (
+          <Button ref={generateRef} onClick={generate} disabled={state.generating}>
+            {t('video.summaryGenerate')}
+          </Button>
+        )}
+      </div>
       <div role="status">
         {state.generating && (
           <div className="ui-loading">

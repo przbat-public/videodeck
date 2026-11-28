@@ -13,6 +13,24 @@ import { createDeepServerTestEnv, folderConfig, videoFiles } from '@videodeck/te
 
 let env: DeepServerTestEnv | null = null;
 
+/** An /api request the fetch proxy sent on to the backend */
+interface ForwardedRequest {
+  method: string;
+  /** The path the page asked for, before the proxy put the backend's address in front */
+  path: string;
+}
+
+const forwarded: ForwardedRequest[] = [];
+
+/**
+ * Every /api request of this test file so far, in the order the page sent
+ * them, recorded the moment fetch is called: a journey counts the writes the
+ * page sent, a request still in flight included.
+ */
+export function forwardedRequests(): readonly ForwardedRequest[] {
+  return forwarded;
+}
+
 export async function startBackend(): Promise<DeepServerTestEnv> {
   if (env) {
     return env;
@@ -69,6 +87,7 @@ export async function startBackend(): Promise<DeepServerTestEnv> {
   ): Promise<Response> {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (url.startsWith('/api')) {
+      forwarded.push({ method: (init?.method ?? 'GET').toUpperCase(), path: url });
       return originalFetch(`${baseUrl}${url}`, withPageOrigin(init));
     }
     return originalFetch(input, init);

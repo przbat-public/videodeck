@@ -56,6 +56,15 @@ describe('videoSummaryReducer', () => {
     expect(state).toEqual({ ...IDLE, canGenerate: true });
   });
 
+  it('FETCH_SUMMARY_SUCCESS offers nothing when the server has no provider', () => {
+    const state = videoSummaryReducer(
+      { ...IDLE, loading: true },
+      { type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: { status: 'none', canGenerate: false } },
+    );
+
+    expect(state).toEqual(IDLE);
+  });
+
   it('FETCH_SUMMARY_SUCCESS after a click drops the offer and the busy flag', () => {
     const state = videoSummaryReducer(
       { ...IDLE, canGenerate: true, generating: true },

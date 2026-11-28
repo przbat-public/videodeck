@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../i18n';
@@ -28,6 +28,34 @@ describe('VideoSummary', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('renders nothing when the server has no provider to make a summary', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: false }));
+
+    const { container } = render(<VideoSummary baseName="video1" subtitlePath="video1.vtt" />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    // act waits a macrotask before it returns, so the read's answer is on screen by then
+    await act(async () => {
+      /* only the flush */
+    });
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('heading', { name: i18n.t('video.summaryTitle') })).toBeNull();
+    expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows a failed read inline, under the heading and without the button', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'boom' }, 500));
+
+    render(<VideoSummary baseName="video1" subtitlePath="video1.vtt" />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('errors.loadSummary'));
+    expect(screen.getByRole('heading', { name: i18n.t('video.summaryTitle') })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
+  });
+
   it('offers the generate button and shows the summary after the click', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
     // The POST waits until the test answers it, so the busy state can be seen
@@ -46,21 +74,35 @@ describe('VideoSummary', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // The live region is in the tree before it has anything to say, so the
     // text that appears in it is announced
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
 
     await user.click(button);
 
+    // Still that region, now with the text: one mounted with it is not announced
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent(i18n.t('video.summaryGenerating'));
+    // Busy is the part the request replaces, never the whole section: the
+    // live region sits outside it, so its text is read as it comes
     const region = screen.getByRole('region', { name: i18n.t('video.summaryTitle') });
-    expect(region).toHaveAttribute('aria-busy', 'true');
+    const busy = region.querySelector('[aria-busy]');
+    expect(region).not.toHaveAttribute('aria-busy');
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    expect(busy).toContainElement(button);
+    expect(busy).not.toContainElement(status);
+    expect(region).toContainElement(status);
     expect(button).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent(i18n.t('video.summaryGenerating'));
 
     answer(json({ status: 'ready', summary: 'Video is about hedgehogs.' }));
 
-    expect(await screen.findByText('Video is about hedgehogs.')).toBeInTheDocument();
+    const summary = await screen.findByText('Video is about hedgehogs.');
     expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
-    expect(region).toHaveAttribute('aria-busy', 'false');
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    // The button went with the request, so focus moves to what it brought
+    expect(document.activeElement).toBe(summary);
+    expect(busy).toHaveAttribute('aria-busy', 'false');
+    expect(busy).toContainElement(summary);
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toBeEmptyDOMElement();
     expect(toast.loading).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
@@ -75,6 +117,8 @@ describe('VideoSummary', () => {
     expect(screen.getByRole('heading', { name: i18n.t('video.summaryTitle') })).toBeInTheDocument();
     expect(screen.queryByText(i18n.t('video.summaryTruncated'))).toBeNull();
     expect(screen.queryByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeNull();
+    // A read on mount moves no focus: only the button's answer does
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('shows a notice when the summary was truncated', async () => {
@@ -88,14 +132,34 @@ describe('VideoSummary', () => {
 
   it('shows a compact error when generating fails and keeps the button', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
-    fetchMock.mockResolvedValueOnce(json({ error: 'boom' }, 500));
+    let answer: (response: MockResponse) => void = () => undefined;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<MockResponse>((resolve) => {
+          answer = resolve;
+        }),
+    );
     const user = userEvent.setup();
 
     render(<VideoSummary baseName="video1" subtitlePath="video1.vtt" />);
     await user.click(await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }));
+    // A browser takes focus off a control that turns disabled, and jsdom does
+    // the same at its next rendering update
+    await waitFor(() => {
+      expect(document.activeElement).toBe(document.body);
+    });
+    answer(json({ error: 'boom' }, 500));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('video.summaryFailed'));
-    expect(screen.getByRole('button', { name: i18n.t('video.summaryGenerate') })).toBeEnabled();
-    expect(screen.getByRole('region', { name: i18n.t('video.summaryTitle') })).toHaveAttribute('aria-busy', 'false');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(i18n.t('video.summaryFailed'));
+    // The inline form inside the section, not the full-width page banner
+    expect(alert).toHaveClass('ui-error-message--compact');
+    const button = screen.getByRole('button', { name: i18n.t('video.summaryGenerate') });
+    expect(button).toBeEnabled();
+    // Back on the button that was disabled under it, ready for a retry
+    expect(document.activeElement).toBe(button);
+    const region = screen.getByRole('region', { name: i18n.t('video.summaryTitle') });
+    expect(region).not.toHaveAttribute('aria-busy');
+    expect(button.closest('[aria-busy]')).toHaveAttribute('aria-busy', 'false');
   });
 });

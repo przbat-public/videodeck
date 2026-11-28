@@ -13,14 +13,23 @@ interface SummaryTarget {
   signal: AbortSignal;
 }
 
+/** The guard's refusals: the API token (401), the page's origin (403) and the rate limit (429) */
+const GUARD_STATUSES: ReadonlySet<number> = new Set([401, 403, 429]);
+
 /**
- * A refused POST: the missing key on the 503 that says so, the generic
- * failure otherwise (a 503 with Elasticsearch down included)
+ * A refused POST: the missing key on the 503 that says so, the guard's own
+ * text for its refusals (it names the setting a 401 or 403 needs), as the
+ * other writes show it, and the generic failure otherwise (a 503 with
+ * Elasticsearch down included)
  */
 function generateFailure(failure: ApiFailure, status: number): string {
-  return status === 503 && !failure.elasticsearchDown
-    ? i18n.t('video.summaryUnavailable')
-    : i18n.t('video.summaryFailed');
+  if (status === 503 && !failure.elasticsearchDown) {
+    return i18n.t('video.summaryUnavailable');
+  }
+  if (GUARD_STATUSES.has(status)) {
+    return failure.message ?? i18n.t('video.summaryFailed');
+  }
+  return i18n.t('video.summaryFailed');
 }
 
 /** The read on mount: the stored summary, or whether the button may offer one */

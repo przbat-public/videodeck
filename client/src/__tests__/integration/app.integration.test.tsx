@@ -5,7 +5,7 @@ import i18n from '../../i18n';
 import { queryCardByTitle } from './drivers/searchDrivers';
 import { channelRow, fetchPlaylist, folderSection } from './drivers/statusDrivers';
 import { refreshCacheAndWait, renderApp } from './render-app';
-import { startBackend, stopBackend } from './test-env';
+import { forwardedRequests, startBackend, stopBackend } from './test-env';
 
 /**
  * Client integration (vita-tracker style): the real <App /> against the
@@ -14,6 +14,10 @@ import { startBackend, stopBackend } from './test-env';
  */
 
 let env: DeepServerTestEnv;
+
+/** The summary POSTs the page has sent, counted where its requests leave for the backend */
+const summaryPosts = () =>
+  forwardedRequests().filter(({ method, path }) => method === 'POST' && path.endsWith('/summary'));
 
 beforeAll(async () => {
   env = await startBackend();
@@ -56,12 +60,17 @@ describe('client integration — real backend', () => {
     await screen.findByRole('heading', { name: 'Głęboka integracja' });
     expect(await screen.findByText('Deep test description.', undefined, { timeout: 10_000 })).toBeInTheDocument();
     const generate = await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 });
+    // A POST the page sent on its own would have disabled the button and
+    // passed the proxy already, though the mock provider has not seen it yet
+    expect(generate).toBeEnabled();
+    expect(summaryPosts()).toHaveLength(0);
     expect(env.mockOpenai.requests).toHaveLength(requestsBefore);
     expect(screen.queryByText('Fake summary.')).toBeNull();
 
     await detail.user.click(generate);
 
     expect(await screen.findByText('Fake summary.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    expect(summaryPosts()).toHaveLength(1);
     expect(env.mockOpenai.requests).toHaveLength(requestsBefore + 1);
     expect(screen.getByTestId('video-player').getAttribute('src')).toMatch(
       /\/api\/videos\/file\/20260101_G%C5%82%C4%99boka%20integracja\.mp4\?folder=/,

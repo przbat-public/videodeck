@@ -653,7 +653,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `summary_tokens_total` and `summary_estimated_cost_cents_total` now, each
   carrying a `provider` label. The old `openai_summary_*` names are gone, so a
   Grafana query matching them has to be updated
-- The 503 body and the toast that explain a missing key name both variables
+- The 503 body that explains a missing key names both variables
   instead of `OPENAI_API_KEY` alone
 
 ### Fixed
