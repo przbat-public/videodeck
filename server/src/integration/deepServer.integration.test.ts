@@ -243,6 +243,87 @@ describe('deep server integration (real app, fake external world)', () => {
     expect(env.mockOpenai.requests).toHaveLength(callsBefore);
   });
 
+  it('keeps the stored summary when only the cue times of its subtitle changed', async () => {
+    const folderPath = await env.seedFolder('summary-retimed', videoFiles('vid0000rt01', 'Napisy przesuniete'));
+    env.setFolders('summary-retimed');
+    await env.agent.post('/api/videos/refreshCache').expect(202);
+    await waitForRefreshIdle();
+    const stem = '20260101_Napisy przesuniete';
+    const url = `/api/videos/${encodeURIComponent(stem)}/summary`;
+    const callsBefore = env.mockOpenai.requests.length;
+    await env.agent.post(url).expect(200);
+
+    // An update brings the same words with every cue moved by 40 ms and
+    // commits the file with its own time, later than the summary's
+    const vtt = `${folderPath}/${stem}.en.vtt`;
+    await writeFile(vtt, 'WEBVTT\n\n00:00.040 --> 00:01.040\nDeep test subtitle line.\n');
+    const later = new Date(Date.now() + 60_000);
+    await fs.utimes(vtt, later, later);
+
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+    // A click on a summary that is still current bills nothing
+    expect((await env.agent.post(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
+    // sha256 of 'Deep test subtitle line.', the text the prompt came from
+    expect(readFileSync(`${folderPath}/${stem}.summary.sha256`, 'utf-8')).toBe(
+      '4560548bb53a1d39c2240d728bc626f857d7acbeeca87810aa6ed3a6f50c2485',
+    );
+  });
+
+  it('offers a new summary when the words of its subtitle change under an older file time', async () => {
+    const folderPath = await env.seedFolder('summary-reworded', videoFiles('vid0000rw01', 'Nowe slowa'));
+    env.setFolders('summary-reworded');
+    await env.agent.post('/api/videos/refreshCache').expect(202);
+    await waitForRefreshIdle();
+    const stem = '20260101_Nowe slowa';
+    const url = `/api/videos/${encodeURIComponent(stem)}/summary`;
+    const callsBefore = env.mockOpenai.requests.length;
+    await env.agent.post(url).expect(200);
+
+    // Other words in a file older than the summary: a copy put back with its
+    // times, which the file-time rule took for unchanged
+    const vtt = `${folderPath}/${stem}.en.vtt`;
+    await writeFile(vtt, 'WEBVTT\n\n00:00.000 --> 00:01.000\nA different subtitle line.\n');
+    const earlier = new Date('2020-01-01T00:00:00Z');
+    await fs.utimes(vtt, earlier, earlier);
+
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'none', canGenerate: true });
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
+    expect((await env.agent.post(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore + 2);
+    expect(env.mockOpenai.requests.at(-1)?.prompt).toContain('A different subtitle line.');
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
+  });
+
+  it('judges a summary saved before digest files existed by its file time, and a view writes nothing', async () => {
+    const stem = '20260101_Stare streszczenie';
+    const folderPath = await env.seedFolder('summary-legacy', {
+      ...videoFiles('vid0000lg01', 'Stare streszczenie'),
+      [`${stem}.summary.txt`]: 'Legacy summary.',
+    });
+    env.setFolders('summary-legacy');
+    await env.agent.post('/api/videos/refreshCache').expect(202);
+    await waitForRefreshIdle();
+    const url = `/api/videos/${encodeURIComponent(stem)}/summary`;
+    const vtt = `${folderPath}/${stem}.en.vtt`;
+    const summaryFile = `${folderPath}/${stem}.summary.txt`;
+    const subtitleTime = new Date('2026-01-01T00:00:00Z');
+    const summaryTime = new Date('2026-01-02T00:00:00Z');
+    await fs.utimes(vtt, subtitleTime, subtitleTime);
+    await fs.utimes(summaryFile, summaryTime, summaryTime);
+    const callsBefore = env.mockOpenai.requests.length;
+
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Legacy summary.' });
+    const newerSubtitleTime = new Date('2026-01-03T00:00:00Z');
+    await fs.utimes(vtt, newerSubtitleTime, newerSubtitleTime);
+    expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'none', canGenerate: true });
+
+    expect(env.mockOpenai.requests).toHaveLength(callsBefore);
+    // No digest adopted and no time moved: a view only reads
+    expect(existsSync(`${folderPath}/${stem}.summary.sha256`)).toBe(false);
+    expect((await fs.stat(summaryFile)).mtimeMs).toBe(summaryTime.getTime());
+  });
+
   it('refuses a summary POST a foreign page sends without Sec-Fetch-Site', async () => {
     // The POST is the request that costs money, so on a plain-HTTP LAN address
     // it stays behind the Origin rule: a foreign page's form names its own origin

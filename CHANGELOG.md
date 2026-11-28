@@ -68,6 +68,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stored summary outlasts a subtitle that only moved in time.** File
+  times alone decided whether a summary was current, so an update that
+  re-timed the cues, or a subtitle copied without its times, made the
+  summary of unchanged words look stale: a paid call again with a key, a
+  503 without one. A new summary keeps the sha256 of its subtitle text in
+  `<name>.summary.sha256` and counts while the subtitle holds that text,
+  whatever its time; new words under an older time make it stale.
+  Summaries saved before this version keep the time rule until they are
+  made again
 - **A channel list past 64 MiB of yt-dlp output fails instead of saving a
   cut list.** The fetch kept what fit under its cap and reported success,
   so list.json of a very large channel lost its older videos. yt-dlp is now

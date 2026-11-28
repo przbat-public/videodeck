@@ -24,7 +24,8 @@ import { extractVideoIdFromHead } from './folderIndex';
  * improve: the comment section is the union of the archived and the fresh one,
  * a field or a file the run did not bring stays as it was, a blank
  * description never replaces a real one, and a file that comes back byte for
- * byte the same is not touched (its mtime is what a cached summary checks).
+ * byte the same is not touched (its mtime is what a summary without a digest
+ * file checks).
  * A run that fails leaves the live files exactly as they were.
  */
 
@@ -219,6 +220,8 @@ async function exists(file: string): Promise<boolean> {
  * same. The moved file gets the commit time as its mtime: yt-dlp wrote it
  * earlier, and a summary made from the old subtitle while the job waited for
  * its turn must not read as newer than the subtitle it now describes.
+ * That guards a summary saved before digest files existed; one with a digest
+ * file compares the words instead (summaryService.ts, readCachedSummary).
  */
 async function replaceIfChanged(stagingDir: string, folderPath: string, name: string): Promise<boolean> {
   const from = path.join(stagingDir, name);

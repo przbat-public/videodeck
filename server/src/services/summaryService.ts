@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Counter } from '@prometheus-io/client';
@@ -5,6 +6,7 @@ import OpenAI from 'openai';
 import { metricsRegistry } from '../metricsRegistry';
 import { removeContainedFile, resolveContainedPath, writeTextFileAtomic } from '../utils/fsUtils';
 import { logger } from '../utils/logger';
+import { errnoCode } from '../utils/objectUtils';
 import { isSafeVideoStem } from '../utils/videoStem';
 import {
   resolveSummaryProvider,
@@ -124,6 +126,16 @@ export function extractTextFromVttSubtitles(vttContent: string): string {
 }
 
 /**
+ * What a stored summary keeps of the text it was made from: the sha256, in
+ * hex, of the whole extractTextFromVttSubtitles output, before a model's
+ * input budget cuts it. Cue times and rolled-over caption lines leave it as
+ * it was. A change to the extractor moves every digest, so a test pins one.
+ */
+export function summaryInputDigest(subtitleText: string): string {
+  return createHash('sha256').update(subtitleText, 'utf8').digest('hex');
+}
+
+/**
  * Estimates approximate token count (rough estimate: 1 token ≈ 4 characters
  * for Polish text). This is a conservative estimate to avoid exceeding API
  * limits.
@@ -239,12 +251,14 @@ export function activeGenerationCount(): number {
  * The stored summary of a video while it is current, else null. A page view
  * reads through this alone, so it never calls a provider, needs no key and
  * writes nothing. A stem that is not one path segment is null before any
- * file is touched, as in generateSummary. A missing, empty or older summary
- * is null, and so is any read that fails, a subtitle that cannot be resolved
- * or a name outside the folder included. Current means the summary file is
- * at least as new as the subtitle: an update that brings a changed subtitle
- * moves it in with the commit time as its mtime (refreshStaging.ts), so a
- * summary of the old text reads as older.
+ * file is touched, as in generateSummary. A missing or empty summary is
+ * null, and so is any read that fails, a subtitle that cannot be resolved or
+ * a name outside the folder included. Current means the subtitle still holds
+ * the words the summary was made from: the digest stored beside it equals
+ * summaryInputDigest of the subtitle's text now, whatever the file times
+ * say, because re-timed cues or a copy that resets the times keep the words.
+ * A summary cached before the digest file existed has none, and it counts
+ * while its file is at least as new as the subtitle.
  */
 export async function readCachedSummary(input: GenerateSummaryInput): Promise<GeneratedSummary | null> {
   // generateSummary's guard, kept for the GET: every name below is <stem>.summary.*
@@ -256,15 +270,46 @@ export async function readCachedSummary(input: GenerateSummaryInput): Promise<Ge
   try {
     const realPath = await resolveContainedPath(folderPath, names.summary);
     const realSubtitlePath = await resolveContainedPath(folderPath, subtitlePath);
-    const [summaryStats, subtitleStats] = await Promise.all([fs.stat(realPath), fs.stat(realSubtitlePath)]);
-    if (summaryStats.mtimeMs < subtitleStats.mtimeMs) {
+    const summary = (await fs.readFile(realPath, 'utf-8')).trim();
+    if (!summary || !(await isSummaryCurrent(folderPath, names.digest, realPath, realSubtitlePath))) {
       return null;
     }
-    const summary = (await fs.readFile(realPath, 'utf-8')).trim();
-    return summary ? { summary, truncated: await readTruncatedMarker(folderPath, names.marker) } : null;
+    return { summary, truncated: await readTruncatedMarker(folderPath, names.marker) };
   } catch {
     // No summary file, or one that cannot be read: nothing to show
     return null;
+  }
+}
+
+/**
+ * Whether a stored summary still describes its subtitle. With a digest file
+ * the words decide; without one (a summary from before it existed) the file
+ * times do, as they always did.
+ */
+async function isSummaryCurrent(
+  folderPath: string,
+  digestName: string,
+  realSummaryPath: string,
+  realSubtitlePath: string,
+): Promise<boolean> {
+  const storedDigest = await readStoredDigest(folderPath, digestName);
+  if (storedDigest === null) {
+    const [summaryStats, subtitleStats] = await Promise.all([fs.stat(realSummaryPath), fs.stat(realSubtitlePath)]);
+    return summaryStats.mtimeMs >= subtitleStats.mtimeMs;
+  }
+  const subtitleText = extractTextFromVttSubtitles(await fs.readFile(realSubtitlePath, 'utf-8'));
+  return storedDigest === summaryInputDigest(subtitleText);
+}
+
+/** The digest stored beside a summary, or null when there is none; any other failure throws */
+async function readStoredDigest(folderPath: string, digestName: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(await resolveContainedPath(folderPath, digestName), 'utf-8')).trim();
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -310,8 +355,12 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
 }
 
 /** The cached files of one video's summary, beside it in its folder */
-function summaryFileNames(baseName: string): { summary: string; marker: string } {
-  return { summary: `${baseName}.summary.txt`, marker: `${baseName}.summary.truncated` };
+function summaryFileNames(baseName: string): { summary: string; marker: string; digest: string } {
+  return {
+    summary: `${baseName}.summary.txt`,
+    marker: `${baseName}.summary.truncated`,
+    digest: `${baseName}.summary.sha256`,
+  };
 }
 
 async function readTruncatedMarker(folderPath: string, markerName: string): Promise<boolean> {
@@ -398,10 +447,16 @@ async function generateUncached(input: GenerateSummaryInput): Promise<GeneratedS
 
     // Save summary to disk for future use (atomic: a crash must not leave a
     // half-written file the next read would accept as the final summary).
+    // The digest of the text the prompt was made from goes first and comes
+    // back last, after the summary and its marker: a crash in between leaves
+    // the summary without one, judged by its file time, never beside the
+    // digest of other words. A failed step skips the rest, the digest too.
     try {
       const names = summaryFileNames(baseName);
+      await removeContainedFile(folderPath, names.digest);
       await writeTextFileAtomic(folderPath, names.summary, summary);
       await writeTruncatedMarker(folderPath, names.marker, truncated);
+      await writeTextFileAtomic(folderPath, names.digest, summaryInputDigest(subtitleText));
     } catch (writeError) {
       logger.error('Error saving summary to disk:', writeError);
       // Continue even if save fails - still return the summary
