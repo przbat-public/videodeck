@@ -320,11 +320,14 @@ export function canGenerateSummary(): boolean {
 
 /**
  * The POST's summary: the current stored one (readCachedSummary), or a new
- * one generated and cached. Throws on anything unrecoverable, and callers let
- * the error handler turn it into a 500.
+ * one generated and cached. Throws on anything unrecoverable: a
+ * SummaryUnavailableError (no provider) becomes the route's 503, anything
+ * else the error handler's 500.
  *
- * Two simultaneous requests for the same video share one provider call: the
- * second caller awaits the same promise instead of paying for a duplicate.
+ * Requests for the same video share one pass, the cache read included: a
+ * POST that arrives while another one reads or waits for the provider awaits
+ * the same promise instead of paying for a duplicate. The pass is dropped
+ * only after its writes, so a later POST reads what they stored.
  */
 export async function generateSummary(input: GenerateSummaryInput): Promise<GeneratedSummary> {
   const { folderPath, baseName } = input;
@@ -334,11 +337,6 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
   if (!isSafeVideoStem(baseName)) {
     throw new Error(`Refusing to summarize ${baseName}: its summary would resolve outside ${folderPath}`);
   }
-  // A summary on disk wins: it was paid for once already
-  const cached = await readCachedSummary(input);
-  if (cached) {
-    return cached;
-  }
   const summaryFilePath = path.join(folderPath, summaryFileNames(baseName).summary);
 
   const pending = inFlight.get(summaryFilePath);
@@ -347,7 +345,10 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
     return pending;
   }
 
-  const generation = generateUncached(input).finally(() => {
+  // A summary on disk wins: it was paid for once already. The read runs inside
+  // the entry, so a POST that arrives during it joins instead of reading the
+  // old files while this pass writes the new ones
+  const generation = (async () => (await readCachedSummary(input)) ?? generateUncached(input))().finally(() => {
     inFlight.delete(summaryFilePath);
   });
   inFlight.set(summaryFilePath, generation);

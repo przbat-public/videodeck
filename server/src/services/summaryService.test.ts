@@ -11,6 +11,7 @@ import {
   extractTextFromVttSubtitles,
   generateSummary,
   isRateLimitError,
+  pendingSummaryCount,
   readCachedSummary,
   resetInFlightSummaries,
   resetSummarySemaphore,
@@ -609,6 +610,54 @@ This is a test subtitle`;
     expect(result.summary).toBe('Summary');
   });
 
+  it('writes no digest when only the summary write fails', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {
+      /* silence the expected save failure */
+    });
+    mockFiles({
+      [SUMMARY_PATH]: 'Old summary',
+      [DIGEST_PATH]: summaryInputDigest('Words the subtitle no longer has'),
+      [SUBTITLE_PATH]: VTT,
+    });
+    // A full disk that still takes the 64 bytes of a digest
+    mockFileHandle.writeFile.mockImplementation(async (text) => {
+      if (text === 'Fresh summary') {
+        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      }
+    });
+    mockOpenAIInstance.chat.completions.create.mockResolvedValue(mockCompletion('Fresh summary'));
+
+    const result = await generateSummary(INPUT);
+
+    expect(result).toEqual({ summary: 'Fresh summary', truncated: false });
+    // The old summary stays without a digest, judged by its file time: the
+    // digest of the new words would vouch for it
+    expect(writeLog()).toEqual([`rm ${DIGEST_PATH}`]);
+    expect(mockFileHandle.writeFile.mock.calls).toEqual([['Fresh summary', 'utf-8']]);
+    errorSpy.mockRestore();
+  });
+
+  it('writes no digest when the marker of a cut input fails', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {
+      /* silence the expected save failure */
+    });
+    // Over gpt-4o's 25,000-token input budget, so the input is cut and the marker is due
+    mockFiles({ [SUBTITLE_PATH]: `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n${'many words '.repeat(12_000)}` });
+    mockFileHandle.writeFile.mockImplementation(async (text) => {
+      if (text === '1') {
+        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      }
+    });
+    mockOpenAIInstance.chat.completions.create.mockResolvedValue(mockCompletion('Summary of a long video'));
+
+    const result = await generateSummary(INPUT);
+
+    expect(result).toEqual({ summary: 'Summary of a long video', truncated: true });
+    expect(writeLog()).not.toContain(`rename ${DIGEST_PATH}`);
+    expect(writeLog()).toEqual([`rm ${DIGEST_PATH}`, `rename ${SUMMARY_PATH}`]);
+    errorSpy.mockRestore();
+  });
+
   it('refuses a stem that would put the summary outside the folder, before any provider call', async () => {
     // Every cached file sits beside the video as <stem>.summary.*, so a stem
     // with a separator wrote wherever it pointed, after a paid call
@@ -697,9 +746,8 @@ This is a test subtitle`;
   });
 
   it('shares one OpenAI call between concurrent requests for the same video', async () => {
-    mockedFs.readFile.mockRejectedValueOnce(new Error('no cache'));
-    mockedFs.readFile.mockRejectedValueOnce(new Error('no cache'));
-    mockedFs.readFile.mockResolvedValueOnce(VTT as never);
+    // By path: the second request joins before it reads anything
+    mockFiles({ [SUBTITLE_PATH]: VTT });
     let resolveCreate: (value: unknown) => void = () => {
       /* replaced by the pending create promise's executor below */
     };
@@ -726,6 +774,58 @@ This is a test subtitle`;
       ['Shared summary', 'utf-8'],
       [VTT_DIGEST, 'utf-8'],
     ]);
+  });
+
+  it('lets a POST that arrives during a running call join it, though its own read would end after that call', async () => {
+    // Stale by its digest, so every cache read hashes the whole subtitle
+    const files: Record<string, string> = {
+      [SUMMARY_PATH]: 'Old summary',
+      [DIGEST_PATH]: summaryInputDigest('Words the subtitle no longer has'),
+      [SUBTITLE_PATH]: VTT,
+    };
+    // A long subtitle on a slow disk: once the first call runs, a subtitle
+    // read lasts until that call has settled
+    let readsWaitFor: Promise<unknown> | null = null;
+    mockedFs.readFile.mockImplementation(async (target) => {
+      if (String(target) === SUBTITLE_PATH && readsWaitFor !== null) {
+        await readsWaitFor;
+      }
+      const content = files[String(target)];
+      if (content === undefined) {
+        throw Object.assign(new Error(`ENOENT: no such file or directory, open '${String(target)}'`), {
+          code: 'ENOENT',
+        });
+      }
+      return content;
+    });
+    let callStarted: () => void = () => undefined;
+    const inCall = new Promise<void>((resolve) => {
+      callStarted = resolve;
+    });
+    let answerFirst: (value: unknown) => void = () => undefined;
+    mockOpenAIInstance.chat.completions.create
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerFirst = resolve;
+            callStarted();
+          }),
+      )
+      .mockResolvedValue(mockCompletion('Second summary'));
+
+    const first = generateSummary(INPUT);
+    await inCall;
+    expect(pendingSummaryCount()).toBe(1);
+    readsWaitFor = first.catch(() => undefined);
+    const second = generateSummary(INPUT);
+    // The second POST gets as far as it can before the first call answers
+    await new Promise((resolve) => setImmediate(resolve));
+    answerFirst(mockCompletion('Fresh summary'));
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(mockOpenAIInstance.chat.completions.create).toHaveBeenCalledTimes(1);
+    expect(a).toEqual({ summary: 'Fresh summary', truncated: false });
+    expect(b).toEqual(a);
   });
 
   it('does not cache a summary cut off by finish_reason=length', async () => {
@@ -906,7 +1006,6 @@ describe('readCachedSummary', () => {
     await expect(readCachedSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: true });
 
     expect(MockedOpenAI).not.toHaveBeenCalled();
-    expect(mockOpenAIInstance.chat.completions.create).not.toHaveBeenCalled();
     expect(mockedFs.readFile).not.toHaveBeenCalledWith(SUBTITLE_PATH, 'utf-8');
     expectNoWrites();
   });
@@ -921,7 +1020,7 @@ describe('readCachedSummary', () => {
     await expect(readCachedSummary(INPUT)).resolves.toBeNull();
 
     expect(mockedFs.readFile).not.toHaveBeenCalledWith(SUBTITLE_PATH, 'utf-8');
-    expect(mockOpenAIInstance.chat.completions.create).not.toHaveBeenCalled();
+    expect(MockedOpenAI).not.toHaveBeenCalled();
   });
 
   it('keeps a summary whose subtitle still holds the same words, whatever the file times say', async () => {
@@ -934,7 +1033,7 @@ describe('readCachedSummary', () => {
     // The POST serves it too, with no key and no call
     await expect(generateSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: false });
 
-    expect(mockOpenAIInstance.chat.completions.create).not.toHaveBeenCalled();
+    expect(MockedOpenAI).not.toHaveBeenCalled();
     expectNoWrites();
   });
 
