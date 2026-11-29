@@ -153,10 +153,11 @@ Eight shared primitives in `client/src/components/ui/`:
   and the panel's own buttons all run through the same `onClose`, and focus goes
   back to the control that opened the dialog. A click on the backdrop leaves the form alone, because
   half-filled fields should not lose their edits to a stray click. The config
-  form on the download console is its first user. The second is the
-  confirmation a gear menu item asks for when it registers `confirm` (Rebuild
-  indices): the message, then Cancel, which comes first so the browser
-  focuses it, and a `danger` button that runs the action.
+  form on the channel console (`/download`) is its first user. The second
+  is the confirmation dialog a gear menu item opens when it registers
+  `confirm`, as Rebuild indices does. It shows the message, then a Cancel
+  button, placed first so the browser focuses it, and a `danger` button that
+  runs the action.
 
 Composite patterns: top bar (brand icon, back link on the detail page,
 gear menu), skip link (the first focusable element in the shell, off screen
@@ -172,6 +173,25 @@ names what is off and what still works, plus a retry), arrival notice (a drive
 appeared: the count and one action, with a clipped live region beside it for
 the announcement). All live in `client/src/components/` and reuse the tokens.
 
+The summary section of the video page (`VideoSummary`) reads a stored summary
+when the page opens and makes one only on a click:
+
+```mermaid
+flowchart TD
+  Open["Video page opens"] --> Subs{"Video has a subtitle file?"}
+  Subs -- no --> Hidden["No summary section"]
+  Subs -- yes --> Get["GET /api/videos/:baseName/summary"]
+  Get -- "404" --> Hidden
+  Get -- "none, canGenerate false" --> Hidden
+  Get -- "ready" --> Shown["Stored summary shown"]
+  Get -- "other failure" --> LoadError["Error message"]
+  Get -- "none, canGenerate true" --> Button["Generate summary button"]
+  Button -->|"click"| Post["POST /api/videos/:baseName/summary,<br/>status text: Generating summary..."]
+  Post -- "ready" --> Made["New summary shown"]
+  Post -- "failure" --> Retry["Error message,<br/>the button stays for a retry"]
+  Retry -->|"click"| Post
+```
+
 The outage banner is the shell's `role="status"` strip under the top bar. It
 is one of the two places allowed to hold a connection for state:
 `useServerHealth` asks `GET /api/health` every 10 s, on focus and on the retry
@@ -180,6 +200,21 @@ button, and writes the answer into the
 store instead of polling, and a `503` with
 `code: 'elasticsearch_unavailable'` reports itself there too, so the banner
 appears in the same tick as the failure that caused it.
+
+Which message the banner shows, including the read-only one for a cluster
+that refuses writes, and what feeds its store:
+
+```mermaid
+flowchart TD
+  Poll["GET /api/health every 10 s while the tab is visible,<br/>on window focus and on Check again"] --> Store["Elasticsearch status store"]
+  StatusPage["The elasticsearch field of GET /api/status,<br/>which the channel console reads"] --> Store
+  Failed["Any API answer with<br/>code elasticsearch_unavailable"] --> Store
+  Store --> Down{"Elasticsearch down?"}
+  Down -- yes --> Outage["Outage banner:<br/>search and indexing are off"]
+  Down -- no --> Refused{"Last health answer says<br/>writes: refused?"}
+  Refused -- yes --> ReadOnly["Read-only banner: once writes work again,<br/>run Refresh index with missing only unchecked"]
+  Refused -- no --> Empty["No banner,<br/>the status region stays empty"]
+```
 
 Live library state follows the same shape: one store, and no page polls.
 

@@ -9,50 +9,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **A document planted in Elasticsearch no longer steers the server's
-  reads.** Details, comments, the summary and the file route act where a
-  lookup hit points, and Elasticsearch takes writes from anyone who reaches
-  it: a planted document had the server read an info.json anywhere on the
-  disk, bill a summary of an outside file and write it there. A
-  single-video lookup now hands on only a hit that parses as a video, sits
-  in a configured folder, has a stem of one path segment (not `.` or `..`,
-  no backslash or NUL, 200 characters at most) and names no subtitle or
-  one of its own stem; anything else answers 404 with a warning. A full
-  Refresh index rewrites what an older build stored, such as a document
-  that no longer parses or one holding another stem's captions. A
-  hand-named file whose stem breaks that rule stays listed, but its
-  details answer 404 until it is renamed
-- **Foreign pages stop sending writes to a LAN deploy with the proxy's
-  token.** Browsers send no Sec-Fetch-Site to a plain-HTTP address that is
-  not loopback, so such a request reached the token check, and nginx adds
-  the token to everything it proxies: a form on any website could pause
-  the queue or empty every index. Without the marker, the server now lets
-  a request on only when it carries no Origin (curl, a link, an image), a
-  trusted origin, the address the browser used, or a host from
-  `ALLOWED_HOSTS`. Behind any plain-HTTP proxy, list the host the browser
-  uses in `ALLOWED_HOSTS` unless it is loopback, or the UI's writes answer
-  403: an `X-Forwarded-Host` counts only for such a name. Keep
-  `EXTENSION_ORIGINS` current: over plain HTTP a stale id now locks the
-  extension out
+- **A forged document in Elasticsearch no longer steers the server's
+  reads.** The details, comments, summary and file routes act on the path a
+  search hit points to, and Elasticsearch takes writes from anyone who
+  reaches it. A document someone wrote there could have the server read an
+  info.json anywhere on the disk, pay to summarize a file outside the
+  library and write the result there. A lookup of a single video now
+  passes on only a hit that parses as a video, sits in a configured folder,
+  has a stem (the file name without its extension) of one path segment
+  (not `.` or `..`, no backslash or NUL byte, 200 characters at most) and
+  names either no subtitle or one of its own stem; anything else answers
+  404 with a warning. A full Refresh index rewrites what an older build
+  stored, such as a document that no longer parses or one holding another
+  stem's captions. A hand-named file whose stem breaks that rule stays
+  listed, but its details answer 404 until it is renamed
+- **Pages on other sites stop sending writes, with the proxy's token, to a
+  deployment on the local network (LAN).** Browsers send no Sec-Fetch-Site
+  header to a plain-HTTP address that is not loopback, so such a request
+  went straight to the token check, and nginx adds the token to everything
+  it proxies: a form on any website could pause the queue or empty every
+  index. Lacking that header, a request now passes only with no Origin at
+  all (curl, a link, an image) or with a trusted origin, the address the
+  browser used, or a host from `ALLOWED_HOSTS`. Behind any plain-HTTP
+  proxy, list the host name the browser uses in `ALLOWED_HOSTS` unless it
+  is loopback, or the UI's writes answer 403: the server believes an
+  `X-Forwarded-Host` only for such a name. Keep `EXTENSION_ORIGINS` up to
+  date: over plain HTTP, an outdated extension id now locks the extension
+  out
 - **The web UI refuses to load inside another site's frame.** The `client`
   container answers every page with `Content-Security-Policy:
   frame-ancestors 'none'` and `X-Frame-Options: DENY`. Inside a frame the
   UI's requests carry its own origin, so nothing on the server could tell
   a click a hostile page arranged from one the user meant. An iframe embed,
   such as a Home Assistant panel, stops working; API answers keep the
-  headers helmet already sets
+  security headers that the helmet middleware already sets
 - **Repair requests share the queue's size limit.** The repair endpoint
-  walked every entry in its body, so tens of thousands of tiny invalid ones
-  cost a skip apiece while staying well inside the body limit. Past 40,330
-  entries it now answers 400 without touching the index
+  walked every entry in its body, so a body with tens of thousands of tiny
+  invalid entries made the server check and skip each one, while it stayed
+  well inside the size limit. Past 40,330 entries it now answers 400 before
+  it opens `.videos-index.json`
 - **yt-dlp lists a channel from the URL the app checked.** Fetching a
   channel's list validated the configured `channelUrl` with Node's URL
   parser, then passed yt-dlp the raw text. Python's urlsplit reads
   `https://www.youtube.com\@127.0.0.1:9200` as host 127.0.0.1, port 9200,
   where Node sees www.youtube.com. yt-dlp now gets the URL rebuilt from its
-  host and path, a backslash or userinfo is refused when the config is
-  saved and when it is read, and a shared link's `?si=…` no longer
-  swallows the appended `/videos`
+  host and path. A backslash or a user name part (`user@`) in the URL is
+  refused when the config is saved and when it is read, and the `/videos`
+  the app appends no longer ends up inside the `?si=…` query of a shared
+  link
 - **Stems containing `$` stay out of yt-dlp's output template.** yt-dlp
   expands environment variables in `-o` before it fills in
   the fields, so updating or repairing a video stored as
@@ -69,16 +73,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A summary provider the server cannot reach no longer passes for an
-  Elasticsearch outage.** Its socket error took the cluster's path: a 503
-  that named Elasticsearch, the outage banner, and index reads refused for
-  a few seconds. The summary request now answers a plain 500 instead
+  Elasticsearch outage.** Its socket error went down the path meant for a
+  dead cluster: a 503 that named Elasticsearch, the outage banner,
+  and a few seconds in which every index read was refused. The summary
+  request now answers a plain 500 instead
 - **A stored summary outlasts a subtitle that only moved in time.** File
   times alone decided whether a summary was current, so an update that
-  re-timed the cues, or a subtitle copied without its times, made the
-  summary of unchanged words look stale: a paid call again with a key, a
-  503 without one. A new summary keeps the sha256 of its subtitle text in
-  `<name>.summary.sha256` and counts while the subtitle holds that text,
-  whatever its time; new words under an older time make it stale.
+  re-timed the cues, or a subtitle copied without its file times, made the
+  summary of unchanged words look stale. With a key that meant paying for
+  it again, and without one a 503. A new summary keeps the sha256 of its
+  subtitle text in `<name>.summary.sha256`, the digest file, and stays
+  current while the subtitle holds that text, whatever its file time; new
+  words make it stale even under an older time.
   Summaries saved before this version keep the time rule until they are
   made again
 - **A channel list past 64 MiB of yt-dlp output fails instead of saving a
@@ -89,37 +95,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes only the names in `ALLOWED_EXTRA_ARGS`, `ALLOWED_HOSTS` judges
   incoming requests (their `Host`, and over plain HTTP their `Origin`) and
   nothing outbound, and the `CORS_ORIGINS` example is a same-site origin,
-  because a request the browser marks cross-site is refused even when its
-  origin is listed
+  because a request whose Sec-Fetch-Site header says cross-site is refused
+  even when its origin is listed
 - **The compose stack hands `CORS_ORIGINS` and `EXTENSION_ORIGINS` to the
-  server.** Its 403s name both settings, yet putting them in `.env` changed
-  nothing, so a compose deploy could not pin the extension's id
+  server.** The server's 403 messages name both settings, yet putting them
+  in `.env` changed nothing, because the compose file did not pass them on,
+  so a compose deploy could not pin the extension's id
 - **A failed channel listing keeps only the end of yt-dlp's stderr.** Its
   error carried every byte yt-dlp had written there and was logged whole,
-  while the version probe kept its own in memory too. The last
-  64 KiB stay, from their first full line when there is one, which keeps
-  the closing ERROR line
-- **Sidecar repairs write under the file's own name.** To yt-dlp, an `-o`
-  value that opens with output type names and a colon sets typed
-  templates: a file someone called `Description:My talk.mp4` got its
-  sidecars under other names, where the app never looks
+  and the startup version check kept all of its stderr in memory as
+  well. The last 64 KiB stay, starting at the first full line in
+  them when there is one, which keeps the closing ERROR line
+- **Sidecar repairs write under the file's own name.** Sidecars are the
+  files that sit beside a video (subtitles, thumbnail, description,
+  `info.json`), and these repairs fetch the missing ones. An `-o` value
+  that starts with an output type and a colon is, to yt-dlp, a template
+  for that one type, so a file someone called `Description:My talk.mp4`
+  got its sidecars under other names, where the app never looks
 - **One channel listing runs at a time per folder.** A second browser tab,
   a reload mid-fetch or a script each started their own yt-dlp on that
-  channel, bypassing the queue's limits. Later callers now join the listing
-  already underway and get its answer; once it settles, a click lists
-  afresh
+  channel, bypassing the queue's limits. A later request now gets the
+  answer of the listing already under way; once that listing has finished,
+  the next click starts a new one
 - **Titles with a percentage leave the progress bar alone.** The parser
   took the first number before a `%` on any line, so a title such as
   `50%_off`, or an error that quoted `42%`, set the bar, and a title with
   "completed" in it set it to 100. Only the `--progress-template` line and
-  yt-dlp's default bar count now. Both patterns are anchored, which also
-  ends the backtracking a long run of digits caused
+  yt-dlp's default bar count now. Both patterns match only from the start
+  of a line, which also ends the slow regular-expression backtracking that
+  a long run of digits caused
 - **`impersonate: true` works in the Docker image.** The image installed a
-  bare yt-dlp without curl_cffi, so every job of a folder set to impersonate
-  failed at once. It now installs `yt-dlp[pin,pin-curl-cffi,pin-deno]` from
-  wheels only, which also brings yt-dlp-ejs and deno for YouTube's JavaScript
-  challenges. yt-dlp runs deno with no permissions, so the player code sees
-  neither the environment nor the network
+  bare yt-dlp without curl_cffi, the library yt-dlp needs to pass for a
+  browser, so every job of a folder set to impersonate failed at once. It
+  now installs `yt-dlp[pin,pin-curl-cffi,pin-deno]` from prebuilt wheels
+  only, which also brings yt-dlp-ejs and deno for YouTube's JavaScript
+  challenges. yt-dlp runs deno with no permissions, so YouTube's player code
+  sees neither the environment nor the network
 - **The boot log reports the yt-dlp the queue runs.** It asked the `yt-dlp`
   on `PATH` even when `YTDLP_PATH` named another binary, so a typo there
   printed a healthy version while every job failed. The version now comes
@@ -131,24 +142,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloads never reach it, and `/health` only pinged. The probe now reads
   the cluster's write blocks, answers `writes: "refused"`, and the app shows
   a read-only banner until writes come back. The banner asks for a full
-  Refresh index afterwards, since the write after a download gives up after
-  about 10.5 minutes of retries
+  Refresh index afterwards, since the indexing write that follows a download
+  gives up after about 10.5 minutes of retries
 - **A bot wall counts as a permanent failure.** YouTube writes "Sign
   in to confirm you’re not a bot" with a typographic apostrophe, which the
   pattern did not take, so each such job ran its whole retry backoff. Both
-  apostrophes match now, in the bot-wall and the unavailable-video reasons
-- **The Elasticsearch banners reach a screen reader.** Their live region was
-  mounted together with its text, which screen readers do not announce; the
-  region now stays mounted and the strip appears inside it
-- **Indexing after a download notices an unreachable cluster.**
-  `elasticsearch_up` stayed at 1 and the next probe kept trusting the old
-  client; each such failure now marks the outage and logs one line
+  apostrophes match now, in the patterns for the bot check and for
+  unavailable videos
+- **The Elasticsearch banners reach a screen reader.** Their live region,
+  the area screen readers watch for changes, was mounted
+  together with its text, which screen readers do not announce; the region
+  now stays mounted and the banner appears inside it
+- **Indexing after a download notices an unreachable cluster.** The
+  `elasticsearch_up` metric stayed at 1, and the next health probe kept
+  trusting the old Elasticsearch client; each such failure now marks
+  Elasticsearch down and logs one line
 - **A reindex batch the cluster refused whole keeps the folder's index.** Two
-  copies of one video share an id, and the check counted ids, so such a batch
-  read as partly written and an empty version replaced the folder's index
+  copies of one video share an id, and the check for a fully refused batch
+  counted ids, so such a batch read as partly written and an empty version
+  replaced the folder's index
 - **Summary costs count for dated model names.** Responses name a snapshot
   such as `gpt-4o-2024-08-06`, which no price list held, so the cost metric
-  read 0 and each snapshot opened a series of its own. The request, token and
+  read 0 and each snapshot opened a metric series of its own. The request, token and
   cost series carry the configured model now, and an answer without a summary
   counts as an error with its billed tokens
 - **Container logs stop growing without bound.** Each compose service keeps
@@ -158,17 +173,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A container keeps its old log settings until it is created again
 - **Videos with hundreds of thousands of comments no longer fail their
   folder's reindex.** Every comment went into the document's search text, so
-  one such video pushed a bulk request past the 100 MB Elasticsearch takes,
-  and the cluster answered 413. A document now keeps whole comments up to 10
-  million characters and stops before the first one that would cross that
+  one such video pushed a bulk request past the 100 MB Elasticsearch
+  accepts, and the cluster answered 413 (request too large). A document now
+  keeps whole comments up to 10 million characters and stops before the
+  first one that would cross that
   mark. The video page still lists every comment; the ones past the mark just
   stop matching a search
 - **Opening comment-heavy videos one after another no longer fills the
   server's memory.** The comment cache kept the last 50 parsed trees however
-  large they were. The cache now books each tree by the size of the file it
-  came from and keeps the trees within a quarter of the heap, which only the
-  one just parsed may pass; the tree read longest ago goes first. Two views
-  of one video that arrive together share a single parse
+  large they were. The cache now counts each tree by the size of the file it
+  came from and keeps the trees within a quarter of the heap; only the tree
+  parsed last may push the total past that, and when room is needed the
+  tree read longest ago goes first. Two views of one video that arrive
+  together share a single parse
 - **A video page reads its `info.json` once.** The details route parsed the
   whole file for the title and counts, then the comment cache parsed it
   again. Those fields come from the index now, so a count written by hand as
@@ -176,13 +193,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the folder's next reindex
 - **A video whose `info.json` passes 512 MiB stays searchable.** Node cannot
   hold a string that long, so the reindex skipped such a video as unreadable
-  and its comments answered 500. Its id and title now come from the head of
+  and its comments answered 500. Its id and title now come from the start of
   the file, and its page opens with no comments
-- **A download finished during an index rebuild stays in
+- **A download finished during a rebuild of the folder index stays in
   `.videos-index.json`.** A rebuild that listed the folder before the job's
-  files landed saved last and dropped the new video, and a collection read
-  beside a job's refresh could lose an entry the same way. Writes to one
-  folder's index now take turns
+  files arrived saved its result last and so dropped the new video, and
+  reading a collection folder during a job's index refresh could lose an
+  entry the same way. Writes to one folder's index now take turns
 - **A full reindex of a big folder stops spending seconds on file names.**
   Each video searched the whole folder listing for its sidecars, about 4 s
   for 1,500 videos with six sidecars apiece; grouping the listing by stem once
@@ -191,30 +208,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comment and description keys
 - **Thumbnails and playback stop spending the request budget.** Each card's
   thumbnail and every range the player fetched counted toward the 2,000
-  requests per 10 minutes an IP may make, so a long session ran it out:
+  requests per 10 minutes one IP address may make, so a long session ran it out:
   thumbnails answered 429 and vanished, and the tab's own API calls were
-  refused next. A file read that names its folder and passes the auth, as
-  the web UI's reads do, is no longer counted. One the auth refuses, such as
-  a guess at the API token, still counts, and so does a read without the
-  folder, which asks Elasticsearch where the file lives
+  refused next. A file read that names its folder and passes the origin and
+  token checks, as the web UI's reads do, is no longer counted. A refused
+  one, such as a guess at the API token, still counts, and so does a read
+  without the folder, which asks Elasticsearch where the file lives
 - **`.jpg`, `.jpeg` and `.png` thumbnails load as images and stay cached.**
   The file route only knew `.webp`, so the rest went out as
   `application/octet-stream`, uncached, and came down again on every visit.
   They now get the year-long immutable cache `.webp` has
 - **Downloads no longer keep the library watcher busy.** It watched whole
   drives recursively, so every write a download made woke it, and on Linux
-  Node armed one watch per file and listed a folder again on each event. Only
+  Node set up one watch per file and listed a folder again on each event. Only
   the directories that decide the folder list are watched now, such as
   `/Volumes` and the top of each drive. A folder that turns into a channel
   some time after it was created waits for the check that runs every minute
 - **A video no longer takes a sibling's subtitles.** An older
-  `<date>_<title>` name keeps a title's dot, so every caption of "Part 1.5"
-  started with the name of "Part 1", which indexed them as its transcript,
-  offered them as player tracks and counted their languages in the console.
-  A subtitle belongs to a video only as `<name>.vtt` or
-  `<name>.<language>.vtt` now, and the captions of a sibling video never
-  count. The console's language badges follow after
-  `POST /api/folder/rebuild-index`
+  `<date>_<title>` name keeps a title's dot, so the file name of every
+  caption of "Part 1.5" started with the name of "Part 1", and the app took
+  those captions for the transcript of that video, offered them as its
+  player tracks and counted their languages in the channel console. A subtitle belongs to
+  a video only as `<name>.vtt` or `<name>.<language>.vtt` now, and the
+  captions of a sibling video never count. The console's language badges
+  catch up after `POST /api/folder/rebuild-index`
 - **Videos without a thumbnail show up in search.** The reindex dropped any
   video lacking a `.webp` or `.jpg` beside it, so a folder downloaded with
   `--no-write-thumbnail` stayed invisible, while the channel console counted
@@ -229,9 +246,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   video's speech, and summaries paid for each sentence thrice. A line
   equal to the one before it is dropped now; one said again later stays.
   Cached summaries are kept, and stored transcripts shrink when reindexed
-- **"World's" turns up for `world`.** The tokenizer keeps a possessive
-  whole, two edits away from its word, while fuzzy matching lets a
-  five-letter query differ by one, so titles like "Tesla's Cheapest Car"
+- **"World's" turns up for `world`.** The tokenizer kept a possessive as
+  one word, two edits away from the word itself, while fuzzy matching lets
+  a five-letter query differ by one edit, so titles like "Tesla's Cheapest Car"
   never matched their brand. The analyzer drops a trailing `'s` now, written
   with `'`, `’`, `‘` or `＇`, from stored and typed text alike, in folders
   reindexed after the upgrade
@@ -246,9 +263,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. The server now drops its own request once the client disconnects,
   and Elasticsearch cancels the search along with it
 - **One huge comment section no longer empties its folder from a search.**
-  Past a million characters the highlighter failed the shard holding that
-  video, so its neighbours vanished from the page while the total still
-  counted them, and searching that folder's category alone answered 500.
+  Past a million characters, the Elasticsearch highlighter, which cuts the
+  match snippets, failed the shard holding that video. The other videos of
+  its folder vanished from the page while the total still counted them,
+  and searching that folder's category alone answered 500.
   Snippets now come from the first 100,000 characters of a field. A folder
   that cannot answer for another reason is left off the page as before, and
   the server log now names it
@@ -256,31 +274,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder's alias into its URL, and from folder 156 on that request line
   outgrew the 4 KB Elasticsearch accepts, so searching, opening a video and
   listing channels all failed with a 500. The alias list now travels inside
-  an `_msearch` body, whatever the folder count
+  the body of a multi-search request (`_msearch`), whatever the folder count
 - **A rate-limited summary waits as long as the provider asks.** The OpenAI
-  SDK hands a 429 its response's `Headers` object, which the retry read as a
-  plain record and never found `Retry-After` in, so every throttled request
-  sat out a flat 5 s before the next model. The wait now follows the header,
-  kept between 1 and 30 s
+  client library gives a 429 error the response's `Headers` object. The
+  retry code read it as a plain object and never found `Retry-After` in it,
+  so every throttled request sat out a flat 5 s before trying the next
+  model. The wait now follows the header, kept between 1 and 30 s
 - **Downloads finished mid-reindex stay searchable.** Their job wrote each
-  video through the alias into the outgoing index, which the swap was going
-  to drop, so it disappeared from search until another full reindex. On a
-  folder getting its first index, that write even deleted the version under
-  construction and failed that folder's reindex. Such writes are held until
-  the new version is live, and the job itself ends right away
+  video through the alias into the old index, the one the reindex was
+  about to replace and delete, so the video disappeared from search until
+  another full reindex. On a folder getting its first index, that write
+  even deleted the index still being built, and that folder's reindex
+  failed. Such writes now wait until the fresh index is live, and the job
+  itself ends right away
 - **A backlog of thousands of jobs no longer stalls the server.** Every start,
   finish or cancel rescanned the whole queue once per waiting job, which
   blocked the event loop for about a second at 6,000 jobs. Scheduling now
   walks the queue once per change
-- **Cancelled jobs stay cancelled across a restart.** A cancel arriving while
-  an older state write was still in flight got compared with the file before
-  that write, judged unchanged and skipped, so the next boot restored it
-- **Successful downloads stop showing `incomplete`.** The verdict read the
-  folder index from before the job, which never lists a video still being
+- **Cancelled jobs stay cancelled across a restart.** A cancel that arrived
+  during an earlier save of `.queue-state.json` was compared with the file
+  from before that save, judged unchanged and dropped, so the next boot
+  brought the job back
+- **Successful downloads stop showing `incomplete`.** The step that flags a
+  finished job as incomplete, when no media file turned up, read the folder
+  index from before the job, and that index never lists a video still being
   fetched
 - **Notices and file names cannot fail a run anymore.** Permanent failures
-  come only from `ERROR:` lines, and reasons about the video only when the
-  extractor itself raised them. yt-dlp's "age-restricted; some formats may
+  come only from `ERROR:` lines, and a reason about the video counts only
+  when yt-dlp's extractor itself raised it. yt-dlp's "age-restricted; some formats may
   be missing" notice used to mark a finished download unavailable for 30
   days, and `ENOSPC` inside a title failed one as a full disk
 - yt-dlp 2026.8.19 words geo blocks as "The uploader has not made this video
@@ -289,12 +310,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Interrupted downloads keep their `.part` files through a shutdown, so the
   restored job resumes them; cancelling one that waits for a retry removes
   them
-- Index retries in one folder merge their batches, so a later failure cannot
-  discard an earlier one
+- When the indexing that follows a job is retried, the retries in one
+  folder merge their batches, so a later failure cannot discard an earlier
+  batch
 - Each failed job writes one warning with its reason and yt-dlp's last error
   line to the server log
-- On an uncaught crash the server SIGKILLs its yt-dlp process groups, so no
-  ffmpeg merge survives to corrupt the file the restored job merges
+- On an uncaught crash the server kills its yt-dlp process groups with
+  SIGKILL, so no ffmpeg merge survives to corrupt the file the restored job
+  merges
 - **A sidecar repair no longer destroys what it was sent to complete.**
   "Repair gaps" and "Repair this video" asked yt-dlp for the missing files
   with its default overwrite policy. That rewrote the info.json without a
@@ -304,39 +327,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a 429 left the file missing while the job reported success. Sidecar
   repairs now run with `--no-overwrites`: every file already there stays as
   it is, and only the missing ones are written
-- **Refreshing a video's metadata no longer overwrites the archive with what
+- **Refreshing a video's metadata no longer overwrites the archived files with what
   YouTube serves today.** "Update", "Update stale" and "Refresh comments" ran
   yt-dlp over the archived files. Comments turned off since the download, a
   refused or cut-off comment page, or a blanked description all landed as
   they were, and a throttled subtitle was deleted before it failed to come
   back. A run that failed had rewritten the files anyway, once per attempt.
-  These jobs now write into a hidden `.videodeck-staging/<job>/` directory,
-  and the server merges the result into the archive. The comment section is
+  These jobs now write into a hidden `.videodeck-staging/<jobId>/` directory,
+  and the server merges the result into the archived files. The comment section is
   the union of the archived and the fresh one (fresh copies win, archived
   publish dates stay), a field or a file the run did not bring stays, a blank
   description never replaces a real one, an archived thumbnail stays, and a
   file that came back unchanged is not touched, so its cached summary stays
   valid. Machine captions never overwrite an archived subtitle a person
-  wrote. A run that fails leaves the archive exactly as it was. A comment
+  wrote. A run that fails leaves the archived files exactly as they were. A comment
   refresh YouTube cut short is merged rather than retried from page one. Two
   videos that share one file name stop the refresh instead of being merged
   into one, and an archived `info.json` that does not parse is copied aside
   (`<stem>.info.json.unparseable-<time>`) before the fresh one replaces it
-- **An index rebuild no longer rewrites `archive.txt`.** A rebuild runs on its
-  own whenever a folder's index is missing or outdated, and it replaced the
-  archive with the videos it could index. Lines for a `.webm`, a video
-  downloaded without its `info.json` or another extractor were dropped, and
-  the next channel download fetched the YouTube ones among them again in
+- **A rebuild of the folder index no longer rewrites `archive.txt`.** The
+  folder index (`.videos-index.json`, not the Elasticsearch index) is rebuilt
+  on its own whenever it is missing or outdated, and that rebuild replaced the
+  lines of `archive.txt` with the videos it could index. Lines for a
+  `.webm`, for a download without its `info.json` or for another site's
+  video were dropped, and the next channel download fetched the YouTube ones
+  among them again in
   full. A rebuild now only adds lines; removing them stays with
   `POST /api/folder/archive/reconcile`
 - **Fetching a channel's playlist no longer truncates `list.json`.** When
-  YouTube answered a continuation page with incomplete data, yt-dlp stopped
-  paging, exited 0, and the oldest part of the channel disappeared from the
+  YouTube answered a later page of the listing with incomplete data,
+  yt-dlp stopped paging, exited 0, and the oldest part of the channel
+  disappeared from the
   list. The fetch now fails instead (`raise_incomplete_data`), and the list on
   disk stays as it was
 
 ### Changed
 
+- **Plainer wording in the UI and the logs.** The read-only banner says
+  that Elasticsearch is read-only, and the server's messages say in full
+  what they mean: the 403 for a page on a loopback address, the error of a
+  yt-dlp run whose output passes 64 MiB, the job log note about a staged
+  file the merge leaves out, and the boot warning about indices built under
+  an older analysis version. The docs and code comments this release added
+  now spell out their acronyms and terms, and `docs/DEVELOPMENT.md` ends
+  with a glossary
 - **A summary is made only when you ask for one.** A video page sent its
   subtitles to the provider whenever no summary was stored, so the first
   view of every video was billed, a server without a key showed an error on
@@ -353,12 +387,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a single click on the menu entry used to start it. A dialog now names
   that cost, with Cancel focused; Escape or Cancel leaves the indices alone
 - **Rebuild every index once after upgrading:** `POST /api/videos/refreshCache`
-  without `onlyMissing` (Refresh index, with "only missing" unchecked). An
-  `onlyMissing` run or a drive swap keeps indices built earlier, which lack
-  the billion-view counts, possessive matching, once-per-line auto-captions,
-  thumbnail-less videos, capped comment text, oversized `info.json` files and
-  captions taken from a sibling video fixed above. New indices carry an analysis version in their mapping, and
-  the boot log names each folder still behind
+  without `onlyMissing` (Refresh index, with "missing only (use existing index)"
+  unchecked). An `onlyMissing` run, or a drive plugged back in, keeps indices
+  built earlier, which lack these fixes from above: the billion-view counts,
+  possessive matching, once-per-line auto-captions, thumbnail-less videos,
+  the capped comment text, oversized `info.json` files, and no captions
+  borrowed from a sibling. New indices carry an analysis version in their
+  mapping, and the boot log names each folder whose index still has an older
+  one
 - **`GET /api/videos/:id/details` no longer returns `duration`.** Nothing
   rendered it, and the index does not store it, so keeping it would have
   meant parsing the `info.json` on every view again
@@ -366,13 +402,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   87 packages instead of 170, without the client's packages or the test
   tooling. deno adds about 125 MB back
 - **The server image runs yt-dlp 2026.11.23** instead of 2026.8.19: the
-  pins of the older release held a brotli with an out-of-bounds write
-  (CVE-2026-111497), a certifi with compromised intermediates and an older
-  urllib3, and the libraries the new pins fix carry no published advisory
-- **A missing library folder at boot says why.** The refusal tells a typo
-  from a drive that looks unmounted, an empty mount point or a root link
-  left dangling included, and names a glob that would start without the
-  drive; for a link, one that starts where the link leads
+  dependency versions the older release pinned held a brotli with an
+  out-of-bounds write (CVE-2026-111497), a certifi with compromised
+  intermediate certificates and an older urllib3, and the versions the new
+  release pins carry no published advisory
+- **A missing library folder at boot says why.** The error that stops the
+  server tells a typo apart from a drive that looks unmounted, including an
+  empty mount point and a library folder that is a broken symbolic link.
+  It also suggests a glob pattern that would let the server start without
+  the drive; for a link, a pattern that starts where the link leads
 - **The reindex summary tells refused documents from unreadable files.**
   `rejected` counts documents Elasticsearch refused, `skipped` only videos
   that could not be read, and `folderErrors` counts every failed folder,
@@ -387,15 +425,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open by relevance
 - **Search ignores file names.** A stem yt-dlp writes is one token to the
   analyzer and never matched, while a file named by hand split into words
-  that weighed more than its title. Titles carry those words; a video
-  without one borrows its file name's when indexed. Older indices keep the
-  unused subfield until their next reindex
+  that weighed more than its title. Titles hold those same words, and a
+  video without one takes its file name as its title when indexed.
+  Older indices keep the unused subfield until their next reindex
 - **Test runs never read `server/.env`.** Only the server's entry point
   loads it, ahead of every import, where `config.ts` used to load it for
   anything that imported the app. A remote cluster for the server's
-  `test:integration` now has to be exported as `ELASTICSEARCH_URL`, and a
-  deep test environment refuses to boot when a server module loaded first
-  and pinned the developer's own values
+  `test:integration` now has to be exported as `ELASTICSEARCH_URL`. The
+  in-process backend that `test-infra` boots for the integration tests of
+  both the client and the server now stops with an error when a server
+  module was loaded before it and had already read the developer's own
+  values
 - **A new download's file name ends in its id**:
   `<upload_date>_<title>_<id>` replaces `<upload_date>_<title>`. Under
   `--restrict-filenames`, titles differing only in Polish letters or
@@ -403,21 +443,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a second video of that day rewrote the first one's `info.json`,
   description, subtitles and thumbnail while keeping its media. Files already
   on disk stay as they are and keep working. Before upgrading, let the queue
-  drain, or cancel every download that has started, one waiting for a retry
-  included: after the restart such a download starts over under the new name,
+  drain, or cancel every download that has started, including any in its
+  retry delay: after the restart such a download starts over under the new name,
   and its sidecars and partial media (`.part`, `.ytdl`) stay under the old one
   until deleted by hand
 - **The extension stops fetching a video the folder already holds**: its
   route checks the folder index, as the queue route does, and answers
-  "Already downloaded" without a job. With the id in new names, a video whose
-  `archive.txt` line went missing would come down again under a second name
+  "Already downloaded" without a job. Now that new names end in the id, a
+  video whose `archive.txt` line went missing would otherwise be downloaded
+  again under a second name
 
 ### Added
 
 - **Both images report their health** through a `/health/live` healthcheck,
   so `docker compose ps` shows it and `docker compose up --wait` waits for
-  it. The server's healthy probe counts in the metrics and leaves no line in
-  the request log
+  it. A healthy answer to the server's probe counts in the metrics but
+  leaves no line in the request log
 - **Paste a YouTube link or id into search to check whether it is
   archived.** A watch, share or Shorts link is looked up by id within the
   current filters: the video comes back, or an empty list if the library
@@ -703,40 +744,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - The weekly dependency report workflow. It never produced data, because the
-  runner had no pnpm to run, and OSV, the `pnpm audit` check and Dependabot
-  alerts cover what it set out to report
+  CI runner had no pnpm installed, and the OSV-Scanner workflow, the
+  `pnpm audit` check and Dependabot alerts cover what it set out to report
 
 ### Security
 
 - **One request can no longer take the server down.** body-parser 2.3.0 left
   its gzip decoder attached after a successful read, so a compressed body
-  followed by a few stray bytes raised an error nothing caught. The auth
+  followed by a few stray bytes raised an error nothing caught. The token
   check still answered 401, and the process died right after: body parsing
-  runs before auth, so a request without a token was enough
-  (GHSA-27r3-jxmh-p828). The lockfile now resolves 2.4.0. The same refresh
-  clears every open advisory `pnpm audit` and OSV report (35 entries, 27
-  distinct), all within the declared version ranges
+  runs before that check, so a request without a token was enough
+  (GHSA-27r3-jxmh-p828). The lockfile now resolves 2.4.0. The same lockfile
+  update clears every open advisory that `pnpm audit` and OSV-Scanner report
+  (35 entries, 27 distinct), all within the declared version ranges
 - `POST /api/folder/queue` takes at most 40,330 videos per request. zod
   4.6.6 checks that size before it walks the array; on 4.6.5 a 1 MB body of
   bare numbers held about 280 MB of heap while zod built one issue per
   element. The number is the 1 MB body limit divided by the smallest entry
-  the client sends, so no request the console can make reaches it first
-- Volta pins local development to Node 24.22.3. The Node 24.21.0 it
-  replaces bundles undici 7.29.1 behind the global `fetch` the OpenAI client
-  uses, and a hostile summary endpoint could crash the process through it.
+  the client sends, so the cap never refuses a request the channel console
+  can make: one that held that many entries would already be over the body
+  limit
+- Volta, the Node version manager, pins local development to Node 24.22.3.
+  The Node 24.21.0 it replaces bundles undici 7.29.1, the library behind the
+  global `fetch` that the OpenAI client uses, and a hostile summary endpoint
+  could crash the process through it.
   Rebuild the Docker images to pick up the current `node:24-slim`. Running
   the server on your own Node, outside Docker? Update it to 24.22.3 or later
 - A freshly published package stays out of the lockfile for a day
   (`minimumReleaseAge: 1440`, strict), and Dependabot waits three days
   before it proposes one
 - GitHub's dependency graph reads the whole lockfile again. pnpm 12 put a
-  document about its own version first, GitHub reads only the first
-  document, and so Dependabot raised no alert for any of the 700 packages
-  behind it. `pmOnFail: ignore` keeps that document out
+  separate document about its own version first in the lockfile, and
+  GitHub reads only that first document, so Dependabot raised no alert for
+  any of the 700 packages after it. `pmOnFail: ignore` keeps that document
+  out
 - One `CI ok` check gathers every CI job, `pnpm audit` included. It fails
-  when a job failed, or was skipped although the change touched code, which
-  is what a failed change detection used to cause: every job behind it
-  skipped, and the pull request could still merge
+  if a job failed, or if a job was skipped although the change touched
+  code. A failed change-detection job used to cause exactly that: every job
+  that depended on it was skipped, GitHub counted the skips as passes, and
+  the pull request could still merge
 - **Closed a remote code execution path through `extraArgs`.** The old check
   was a list of forbidden flags, and yt-dlp's parser walks around such a list:
   `--alias` defines an arbitrary flag, short options cluster (`-ia` is two),

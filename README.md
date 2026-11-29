@@ -103,7 +103,7 @@ videos straight from YouTube.
 
 ## Requirements
 
-- Node.js 24, 24.22.3 or later (corepack provides pnpm 12.4.2, pinned in `packageManager`)
+- Node.js 24.22.3 or a later Node 24 release (corepack provides pnpm 12.4.2, pinned in `packageManager`)
 - Elasticsearch 8.x or 9.x (local or remote)
 - Chrome 102+ (only for the Chrome extension)
 
@@ -116,7 +116,7 @@ The essentials:
 | `VIDEOS_FOLDER_PATH`  | one or more folders to scan (separate with `;` or `,`)                          |
 | `ELASTICSEARCH_URL`   | Elasticsearch address                                                            |
 | `API_TOKEN`           | bearer token protecting `/api`; set it before exposing the server beyond loopback |
-| `OPENAI_API_KEY`      | enables AI summaries, made on request (`POST /api/videos/:id/summary`)          |
+| `OPENAI_API_KEY`      | enables AI summaries, each made only when someone asks for it (`POST /api/videos/:id/summary`) |
 | `DEEPSEEK_API_KEY`    | runs those summaries on DeepSeek instead; `SUMMARY_PROVIDER` pins either provider |
 
 Either key turns summaries on, and adding the DeepSeek one is the switch: with
@@ -133,7 +133,7 @@ Security implications are in the Security section below.
 | [INSTALL.md](docs/INSTALL.md)                   | setup options, every environment variable, production builds           |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md)             | Docker deployment, upgrades, backups                                   |
 | [API.md](docs/API.md)                           | HTTP endpoints, the indexing model, on-disk formats, `config.json`     |
-| [DEVELOPMENT.md](docs/DEVELOPMENT.md)           | linting, tests, coverage, typing, project layout                        |
+| [DEVELOPMENT.md](docs/DEVELOPMENT.md)           | linting, tests, coverage, typing, project layout, glossary of repo terms |
 | [architecture](docs/architecture/)              | typed runtime architecture diagrams                                    |
 | [DESIGN.md](DESIGN.md)                          | the UI design contract; a static landing page built from the same tokens lives at [docs/landing/index.html](docs/landing/index.html) |
 | [README.pl.md](docs/README.pl.md)               | this file in Polish                                                    |
@@ -147,7 +147,7 @@ Security implications are in the Security section below.
 ```bash
 pnpm run dev          # server :3001 + client :3000
 pnpm run test         # unit tests: server, client and extension (vitest)
-pnpm run test:e2e     # Playwright against the mocked API (first run and after every Playwright bump: cd client && pnpm exec playwright install chromium)
+pnpm run test:e2e     # Playwright against the mocked API (first run and after every Playwright upgrade: cd client && pnpm exec playwright install chromium)
 ```
 
 Lint rules, the test matrix, the coverage ratchet and the strict TypeScript
@@ -192,19 +192,61 @@ the local dev client (`localhost`/`127.0.0.1` on ports 3000, 4173 and 5173),
 Chrome extensions and the origins listed in `CORS_ORIGINS`. Without
 `API_TOKEN`, the API is open to local processes.
 
-A browser request marked `Sec-Fetch-Site: cross-site` is answered 403,
-token or not. Browsers send that marker only to HTTPS and loopback
-addresses, so on a LAN address such as `http://nas.local:3000` the server
-reads the `Origin` instead. There a browser's write passes only from the
-UI's own address, a host in `ALLOWED_HOSTS` (on any port) or a trusted
-origin: the dev client ports above (any local app on the viewer's machine
-can serve one), a Chrome extension (just the ids in `EXTENSION_ORIGINS`
-once that is set) and `CORS_ORIGINS`. A page on any other site cannot
-trigger a reindex or enqueue jobs, so list only what you run. A link or an
-image sends no `Origin`, and its GET goes on to the token check like
-curl's. The page cannot read the answer, and a summary GET only reads: it
-returns the stored summary or says there is none. Making one takes the POST
+Browsers add a `Sec-Fetch-Site` header that tells the server where a
+request comes from. The server answers 403 to every request whose header
+says `cross-site`, with a valid token or without one. Browsers send this
+header only to HTTPS and loopback addresses, though. On a plain-HTTP
+address in your local network (LAN), such as `http://nas.local:3000`, the
+header is missing, so the server judges the request by its `Origin` header
+instead. There a write from a browser, which always carries an `Origin`,
+goes through only when that `Origin` is one of these:
+
+- the address of the UI itself;
+- a host listed in `ALLOWED_HOSTS`, on any port;
+- a trusted origin: the dev client ports above (any app on the viewer's own
+  machine can serve a page on one of them), a Chrome extension (only the
+  ids in `EXTENSION_ORIGINS`, once that is set) or an origin listed in
+  `CORS_ORIGINS`.
+
+A page on any other site cannot start a reindex or add jobs to the queue,
+so list only the hosts and origins you run yourself. A link or an image
+makes the browser send a GET with no `Origin` at all, and the server passes
+that GET on to the token check, just like a curl request. The page that
+holds the link cannot read the answer, and a summary GET only reads: it
+returns the stored summary or says there is none. A new summary takes the POST
 that the "Generate summary" button (pl: „Wygeneruj streszczenie") sends.
+
+The whole decision, for a request to `/api` or `/metrics`:
+
+```mermaid
+flowchart TD
+    req["Request to /api or /metrics"]
+    host{"Host header is loopback<br/>or in ALLOWED_HOSTS?"}
+    site{"Sec-Fetch-Site header"}
+    trusted{"Origin is a trusted origin?"}
+    origin{"Origin header"}
+    token{"API_TOKEN set?"}
+    pass["Request goes on"]
+    deny["403 Forbidden"]
+    unauth["401 Unauthorized"]
+
+    req --> host
+    host -->|no| deny
+    host -->|"yes, or no Host header"| site
+    site -->|cross-site| deny
+    site -->|same-site| trusted
+    trusted -->|no| deny
+    trusted -->|yes| token
+    site -->|"same-origin or none"| token
+    site -->|"missing: curl, or plain HTTP<br/>to a non-loopback address"| origin
+    origin -->|"no Origin: curl, a link, an image"| token
+    origin -->|"null, or a page on another site"| deny
+    origin -->|"the UI address, an ALLOWED_HOSTS host<br/>or a trusted origin"| token
+    token -->|"no, and REQUIRE_API_TOKEN is off"| pass
+    token -->|"yes, and the Bearer token matches"| pass
+    token -->|"yes, but the token is missing or wrong"| unauth
+    token -->|"no, but REQUIRE_API_TOKEN is on"| unauth
+```
 
 Additional protections:
 
@@ -212,24 +254,28 @@ Additional protections:
   header from loopback (`localhost`, `127.0.0.1`, `[::1]`) or from
   `ALLOWED_HOSTS`. An attacker's domain that resolves to 127.0.0.1 sends
   its own `Host` and gets a 403 before it reaches the API.
-- **SSRF via video URL**: `POST /api/folder/queue` and `/api/folder/download-video`
+- **Server-Side Request Forgery (SSRF) via video URL**: `POST /api/folder/queue` and `/api/folder/download-video`
   accept only YouTube URLs (recognized by `shared/youtube.ts`);
   any other URL (including `file://` or IP addresses) is rejected, and yt-dlp
   always receives the canonical `https://www.youtube.com/watch?v=<id>`. A
-  channel URL in `config.json` passes the same host check when it is saved
-  and again before the playlist fetch, and yt-dlp lists the URL rebuilt
-  from its host and path.
+  channel URL in `config.json` gets the same host check when it is saved
+  and again before the server fetches the channel's video list. yt-dlp then
+  receives the URL rebuilt from the checked host and path, never the text
+  as it was written in the file.
 - **yt-dlp argument allowlist**: `extraArgs` in `config.json` accepts only
   the exact flag names in `ALLOWED_EXTRA_ARGS`
   (`server/src/services/folderConfig.ts`), each with its value checked.
-  Nothing else gets through, so `--exec`, the cookie and credential flags,
-  `--alias`, clustered short options and abbreviated long forms never reach
-  yt-dlp (RCE, cookie theft, credential leaks). `PUT /api/folder/config`
-  answers 400 and lists the allowed flags, a hand-edited file loses the
-  entry together with its value, and the argument builder checks again
-  before yt-dlp starts. Every download, update, repair and channel listing
-  passes `--ignore-config`, so a `yt-dlp.conf` in a channel folder adds
-  nothing.
+  Nothing else gets through. `--exec`, the cookie and credential flags,
+  `--alias`, several short options written as one (`-ia`) and shortened
+  long options (`--prox` for `--proxy`) never reach yt-dlp, which closes
+  the way to remote code execution, cookie theft and credential leaks. For
+  a flag outside the list, `PUT /api/folder/config` answers 400 and names
+  the allowed flags. In a `config.json` edited by hand, such a flag is
+  dropped together with its value, and the code that builds yt-dlp's
+  arguments checks the list once more before yt-dlp starts. Every yt-dlp
+  run (download, update, repair and channel listing) passes
+  `--ignore-config`, so a `yt-dlp.conf` file in a channel folder cannot add
+  options.
 - **No open API on a network interface**: the server refuses to start when
   `HOST` is not a loopback address and neither `API_TOKEN` nor
   `REQUIRE_API_TOKEN=true` is set. Publishing the API to the network takes a
@@ -238,18 +284,20 @@ Additional protections:
   any `chrome-extension://…` because developer extensions get a new id
   each time they are loaded. Set `EXTENSION_ORIGINS` with the exact id
   (visible on `chrome://extensions`) so that the API is only called by
-  your extension. Keep it current: over plain HTTP the server refuses an
-  extension whose id the list does not name.
+  your extension. Keep the list up to date: over plain HTTP, the server
+  refuses an extension whose id is not on it.
 
 For remote access, set `API_TOKEN` (and optionally `HOST=0.0.0.0` +
 `ALLOWED_HOSTS`): every request to `/api` must then carry
 `Authorization: Bearer <token>`. `CORS_ORIGINS` is for a page on another
-port or subdomain of the API's own site that calls it directly; a request
-the browser marks cross-site stays refused even from a listed origin.
-Over plain HTTP the host the browser uses must be loopback or in
-`ALLOWED_HOSTS`, whatever proxy sits in front: an `X-Forwarded-Host`
-counts only for such a name. The Chrome extension has a "Token API" (pl: „Token API")
-("API token") field in its options; `/health` stays public for connection
+port or subdomain of the API's own site that calls the API directly. A
+request whose `Sec-Fetch-Site` header says `cross-site` is refused even
+when its origin is listed there. Over plain HTTP, the host name the
+browser uses must be loopback or listed in `ALLOWED_HOSTS`, even with a
+proxy in front of the server. A proxy can pass that name on in an
+`X-Forwarded-Host` header, but the server uses the header only for a
+loopback or listed name. The Chrome extension has an "API token" field in
+its options (pl: „Token API"); `/health` stays public for connection
 tests.
 
 Vulnerability reporting and scope: [SECURITY.md](SECURITY.md).

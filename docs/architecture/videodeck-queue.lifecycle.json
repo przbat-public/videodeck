@@ -152,7 +152,7 @@
       "title": "Happy path",
       "items": [
         "Queued jobs persist across restarts and resume as queued after a reboot",
-        "A running job downloads with yt-dlp, then indexes the new files, or hands them to a reindex of the folder that is running"
+        "A running job downloads with yt-dlp, then indexes the new files; while a reindex of its folder runs, it hands them to that reindex instead"
       ]
     },
     {

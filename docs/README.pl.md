@@ -98,7 +98,7 @@ dodaje filmy do kolejki wprost z YouTube.
 
 ## Wymagania
 
-- Node.js 24, w wersji 24.22.3 lub nowszej (corepack dostarcza pnpm 12.4.2, przypięty w `packageManager`)
+- Node.js 24.22.3 albo nowsza wersja z linii 24 (corepack dostarcza pnpm 12.4.2, przypięty w `packageManager`)
 - Elasticsearch 8.x lub 9.x (lokalnie lub zdalnie)
 - Chrome 102+ (tylko dla rozszerzenia Chrome, zob. [chrome-extension/README.md](../chrome-extension/README.md))
 
@@ -111,7 +111,7 @@ Najważniejsze zmienne:
 | `VIDEOS_FOLDER_PATH`  | jeden lub więcej folderów do skanowania (oddziel `;` lub `,`)                    |
 | `ELASTICSEARCH_URL`   | adres Elasticsearch                                                              |
 | `API_TOKEN`           | token bearer chroniący `/api`; ustaw przed wystawieniem serwera poza loopback    |
-| `OPENAI_API_KEY`      | włącza streszczenia AI, robione na żądanie (`POST /api/videos/:id/summary`)      |
+| `OPENAI_API_KEY`      | włącza streszczenia AI, każde robione dopiero wtedy, gdy ktoś o nie poprosi (`POST /api/videos/:id/summary`) |
 | `DEEPSEEK_API_KEY`    | liczy te streszczenia na DeepSeeku; `SUMMARY_PROVIDER` przypina providera        |
 
 Streszczenia włącza dowolny z tych kluczy, a dodanie klucza DeepSeeka jest
@@ -129,7 +129,7 @@ bezpieczeństwa opisuje sekcja Bezpieczeństwo poniżej.
 | [docs/INSTALL.md](INSTALL.md)                    | opcje instalacji, wszystkie zmienne środowiskowe, buildy produkcyjne |
 | [docs/DEPLOYMENT.md](DEPLOYMENT.md)              | wdrożenie Docker, aktualizacje, kopie zapasowe                       |
 | [docs/API.md](API.md)                            | endpointy HTTP, model indeksowania, formaty na dysku, `config.json`  |
-| [docs/DEVELOPMENT.md](DEVELOPMENT.md)            | linting, testy, pokrycie, typowanie, struktura projektu               |
+| [docs/DEVELOPMENT.md](DEVELOPMENT.md)            | linting, testy, pokrycie, typowanie, struktura projektu, słowniczek pojęć |
 | [docs/architecture/](architecture/)              | typowane diagramy architektury runtime                                |
 | [DESIGN.md](../DESIGN.md)                        | kontrakt designu UI (tokeny, komponenty, dostępność)                 |
 | [../README.md](../README.md)                     | ten plik po angielsku                                                |
@@ -191,21 +191,61 @@ lokalnego klienta deweloperskiego (`localhost`/`127.0.0.1` na portach 3000,
 4173 i 5173), rozszerzenia Chrome i originy wpisane w `CORS_ORIGINS`. Bez
 `API_TOKEN` API jest otwarte dla lokalnych procesów.
 
-Żądanie przeglądarki oznaczone `Sec-Fetch-Site: cross-site` dostaje 403,
-z tokenem czy bez. Przeglądarka wysyła ten znacznik tylko do adresów HTTPS
-i loopback, więc na adresie w sieci lokalnej, takim jak
-`http://nas.local:3000`, serwer czyta zamiast niego `Origin`. Zapis
-z przeglądarki przechodzi tam tylko z adresu samego UI, z hosta
-z `ALLOWED_HOSTS` (na dowolnym porcie) albo z zaufanego originu: portów
-klienta deweloperskiego podanych wyżej (na komputerze oglądającego może je
-zająć dowolna lokalna aplikacja), rozszerzenia Chrome (tylko id
-z `EXTENSION_ORIGINS`, gdy jest ustawione) i `CORS_ORIGINS`. Strona z każdej
-innej witryny nie wywoła reindeksu ani nie dopisze zadań do kolejki, więc
-wpisuj tam tylko to, co sam uruchamiasz. Link albo obrazek nie wysyła
-`Origin` wcale, a jego GET trafia do sprawdzenia tokenu tak jak żądanie
-curl. Strona nie odczyta odpowiedzi, a GET streszczenia tylko czyta: zwraca
-zapisane streszczenie albo mówi, że go nie ma. Nowe powstaje dopiero po
+Przeglądarka dodaje do żądań nagłówek `Sec-Fetch-Site`, który mówi
+serwerowi, skąd żądanie pochodzi. Serwer odpowiada 403 na każde żądanie,
+w którym ten nagłówek ma wartość `cross-site`, z ważnym tokenem czy bez.
+Przeglądarki wysyłają go jednak tylko do adresów HTTPS i loopback. Na
+adresie w sieci lokalnej, otwartym przez zwykłe HTTP, takim jak
+`http://nas.local:3000`, tego nagłówka nie ma, więc serwer ocenia żądanie
+po nagłówku `Origin`. Zapis z przeglądarki zawsze niesie `Origin`
+i przechodzi tam tylko wtedy, gdy ten `Origin` to jedno z poniższych:
+
+- adres samego UI;
+- host wpisany w `ALLOWED_HOSTS`, na dowolnym porcie;
+- zaufany origin: porty klienta deweloperskiego podane wyżej (stronę na
+  takim porcie może wystawić dowolna aplikacja na komputerze
+  oglądającego), rozszerzenie Chrome (tylko id z `EXTENSION_ORIGINS`, gdy
+  jest ustawione) albo origin wpisany w `CORS_ORIGINS`.
+
+Strona z każdej innej witryny nie wywoła reindeksu ani nie dopisze zadań
+do kolejki, więc wpisuj tam tylko hosty i originy, które sam uruchamiasz.
+Link albo obrazek każe przeglądarce wysłać GET bez nagłówka `Origin`, a
+serwer przekazuje taki GET do sprawdzenia tokenu, tak jak żądanie curl.
+Strona z takim linkiem nie odczyta odpowiedzi, a GET streszczenia tylko
+czyta: zwraca zapisane streszczenie albo mówi, że go nie ma. Nowe powstaje dopiero po
 żądaniu POST, które wysyła przycisk „Wygeneruj streszczenie".
+
+Cała decyzja dla żądania do `/api` albo `/metrics`:
+
+```mermaid
+flowchart TD
+    req["Żądanie do /api albo /metrics"]
+    host{"Nagłówek Host to loopback<br/>albo host z ALLOWED_HOSTS?"}
+    site{"Nagłówek Sec-Fetch-Site"}
+    trusted{"Origin jest zaufany?"}
+    origin{"Nagłówek Origin"}
+    token{"Ustawiono API_TOKEN?"}
+    pass["Żądanie idzie dalej"]
+    deny["403 Forbidden"]
+    unauth["401 Unauthorized"]
+
+    req --> host
+    host -->|nie| deny
+    host -->|"tak, albo brak nagłówka Host"| site
+    site -->|cross-site| deny
+    site -->|same-site| trusted
+    trusted -->|nie| deny
+    trusted -->|tak| token
+    site -->|"same-origin albo none"| token
+    site -->|"brak: curl albo zwykłe HTTP<br/>do adresu innego niż loopback"| origin
+    origin -->|"brak Origin: curl, link, obrazek"| token
+    origin -->|"null albo strona z innej witryny"| deny
+    origin -->|"adres UI, host z ALLOWED_HOSTS<br/>albo zaufany origin"| token
+    token -->|"nie, a REQUIRE_API_TOKEN jest wyłączone"| pass
+    token -->|"tak, a token Bearer się zgadza"| pass
+    token -->|"tak, ale tokenu brak albo jest zły"| unauth
+    token -->|"nie, ale REQUIRE_API_TOKEN jest włączone"| unauth
+```
 
 Dodatkowe zabezpieczenia:
 
@@ -213,24 +253,28 @@ Dodatkowe zabezpieczenia:
   `Host` z loopback (`localhost`, `127.0.0.1`, `[::1]`) lub z `ALLOWED_HOSTS`.
   Domena atakującego, która rozwiązuje się na 127.0.0.1, wysyła własny
   `Host` i dostaje 403, zanim trafi do API.
-- **SSRF w URL wideo** — `POST /api/folder/queue` i `/api/folder/download-video`
+- **Server-Side Request Forgery (SSRF) w URL wideo** — `POST /api/folder/queue` i `/api/folder/download-video`
   przyjmują wyłącznie adresy YouTube (rozpoznane przez `shared/youtube.ts`);
   każdy inny URL (także `file://` czy adresy IP) jest odrzucany, a do yt-dlp
   trafia zawsze kanoniczny `https://www.youtube.com/watch?v=<id>`. Adres
   kanału z `config.json` przechodzi tę samą kontrolę hosta przy zapisie
-  i jeszcze raz przed pobraniem listy, a yt-dlp dostaje go odbudowanego
-  z hosta i ścieżki.
+  i jeszcze raz, zanim serwer pobierze listę filmów kanału. yt-dlp dostaje
+  potem adres odbudowany ze sprawdzonego hosta i ścieżki, nigdy tekst
+  w postaci zapisanej w pliku.
 - **Allowlista argumentów yt-dlp**: `extraArgs` w `config.json` przyjmuje
   tylko dokładne nazwy flag z `ALLOWED_EXTRA_ARGS`
   (`server/src/services/folderConfig.ts`), każdą ze sprawdzoną wartością.
   Nic innego nie przejdzie, więc do yt-dlp nie trafią ani `--exec`, ani
-  flagi ciasteczek i poświadczeń, ani `--alias`, sklejone krótkie opcje czy
-  skrócone długie formy (RCE, kradzież ciasteczek, wyciek poświadczeń).
-  `PUT /api/folder/config` odpowiada 400 i wymienia dozwolone flagi,
-  z ręcznie edytowanego pliku taki wpis wypada razem ze swoją wartością,
-  a budowanie argumentów sprawdza listę jeszcze raz, zanim wystartuje yt-dlp.
-  Każde pobieranie, aktualizacja, naprawa i pobranie listy kanału dostaje
-  `--ignore-config`, więc `yt-dlp.conf` w folderze kanału niczego nie dodaje.
+  flagi ciasteczek i poświadczeń, ani `--alias`, ani kilka krótkich opcji
+  zapisanych razem (`-ia`), ani skrócone długie opcje (`--prox` zamiast
+  `--proxy`). To zamyka drogę do zdalnego wykonania kodu, kradzieży
+  ciasteczek i wycieku poświadczeń. Na flagę spoza listy
+  `PUT /api/folder/config` odpowiada 400 i wymienia dozwolone flagi.
+  Z ręcznie edytowanego `config.json` taki wpis wypada razem ze swoją
+  wartością, a kod budujący argumenty yt-dlp sprawdza listę jeszcze raz,
+  zanim yt-dlp wystartuje. Każde uruchomienie yt-dlp (pobieranie,
+  aktualizacja, naprawa i pobranie listy kanału) dostaje `--ignore-config`,
+  więc plik `yt-dlp.conf` w folderze kanału nie doda żadnych opcji.
 - **Brak otwartego API na interfejsie sieciowym** — serwer nie wystartuje,
   gdy `HOST` nie jest adresem loopback i nie ustawiono ani `API_TOKEN`, ani
   `REQUIRE_API_TOKEN=true`. Wystawienie API do sieci wymaga tokenu, a nie
@@ -245,11 +289,13 @@ Dodatkowe zabezpieczenia:
 Dla zdalnego dostępu ustaw `API_TOKEN` (i ewentualnie `HOST=0.0.0.0` +
 `ALLOWED_HOSTS`): każdy request na `/api` musi wtedy nieść
 `Authorization: Bearer <token>`. `CORS_ORIGINS` służy stronie na innym
-porcie lub subdomenie tej samej witryny, która woła API bezpośrednio;
-żądanie oznaczone przez przeglądarkę jako cross-site dostaje 403 nawet
-z originem z listy. Przez zwykłe HTTP host, którego używa przeglądarka,
-musi być loopbackiem albo stać w `ALLOWED_HOSTS`, jakiekolwiek proxy stoi
-przed serwerem: `X-Forwarded-Host` liczy się tylko dla takiej nazwy.
+porcie lub subdomenie tej samej witryny, która woła API bezpośrednio.
+Żądanie, w którym nagłówek `Sec-Fetch-Site` ma wartość `cross-site`,
+dostaje 403 nawet wtedy, gdy jego origin jest na tej liście. Przez zwykłe
+HTTP nazwa hosta, której używa przeglądarka, musi być loopbackiem albo
+stać w `ALLOWED_HOSTS`, także wtedy, gdy przed serwerem stoi proxy. Proxy
+może przekazać tę nazwę w nagłówku `X-Forwarded-Host`, ale serwer bierze
+go pod uwagę tylko dla nazwy loopback albo wpisanej w `ALLOWED_HOSTS`.
 Rozszerzenie Chrome ma pole „Token API" w
 opcjach; `/health` pozostaje publiczne do testów połączenia.
 

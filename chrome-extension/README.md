@@ -46,7 +46,7 @@ the refresh icon next to the extension in `chrome://extensions/`.
   `youtu.be` links, direct video links)
 - Downloads through `/api/folder/download-video` (the job runs in the
   server-side queue; closing the popup does not stop the download)
-- Real-time download progress (SSE)
+- Real-time download progress (Server-Sent Events, SSE)
 - List of parallel downloads with cancel buttons in the popup and an active-
   job counter on the extension icon
 - Server URL and folder path configuration with a connection test
@@ -63,13 +63,13 @@ the refresh icon next to the extension in `chrome://extensions/`.
 
 - Source code: `src/*.ts` (TypeScript, strict, the same strict flags as the
   rest of the repo). Pure logic (SSE framing and the messages between the
-  popup, the content script and the worker) lives in `src/lib/` with unit
-  tests (Vitest): `cd chrome-extension && pnpm run test`.
+  popup, the content script and the background service worker) lives in
+  `src/lib/` with unit tests (Vitest): `cd chrome-extension && pnpm run test`.
 - The SSE event contract (`DownloadVideoEvent`) comes from `shared/`
-  (`api.ts`, types via `import type`), and so do the frame parser
-  (`sse.ts`) and the YouTube URL rules (`youtube.ts`), real logic bundled by
-  esbuild. The download progress arrives in the events as a number: the
-  server reads yt-dlp's output.
+  (`api.ts`, types via `import type`), and so do the stream's frame parser
+  (`sse.ts`) and the YouTube URL rules (`youtube.ts`), both runtime code that
+  esbuild compiles into the bundle. The download progress arrives in the
+  events as a ready number, because the server parses yt-dlp's output itself.
 - `cd chrome-extension && pnpm run typecheck` checks the types, `pnpm run
   build:extension` generates `background.js`, `content.js`, `popup.js` and
   `options.js` (generated files are not committed). From the repo root,

@@ -4,6 +4,31 @@ The compose stack bundles Elasticsearch, the API server and the static web
 client. The Chrome extension keeps running on the operator's machine and
 points at `http://<host>:3001`.
 
+Who talks to whom in the stack (both ports are published on `127.0.0.1` only, see step 2):
+
+```mermaid
+flowchart LR
+    browser["Browser"]
+    extension["Chrome extension"]
+    nginx["client container: nginx serves the UI<br/>and proxies /api, adding the token"]
+    server["server container: the API"]
+    es["elasticsearch container: search index"]
+    ytdlp["yt-dlp, started by the server"]
+    youtube["YouTube"]
+    ai["OpenAI or DeepSeek, optional AI summaries"]
+    folders["Video folders, mounted into the server"]
+
+    browser -->|"port 3000"| nginx
+    nginx -->|"/api"| server
+    extension -->|"port 3001, directly"| server
+    server --> es
+    server --> folders
+    server --> ytdlp
+    ytdlp --> youtube
+    ytdlp --> folders
+    server --> ai
+```
+
 ## Prerequisites
 
 - Docker with the compose plugin
@@ -52,39 +77,48 @@ points at `http://<host>:3001`.
    drain the download queue, rewrite a folder config. The shipped compose
    file binds both ports to `127.0.0.1` for that reason. Publish them wider
    only behind something that authenticates first, and keep `API_TOKEN` out
-   of reach. A random website cannot send writes from a browser. nginx and
-   the server refuse a request the browser marks cross-site, token or no
-   token. Browsers send that marker only to HTTPS and loopback addresses, so
-   on a LAN address like `http://nas.local:3000` the server reads the
-   `Origin` header and refuses any origin but the UI's own address, a host
-   in `ALLOWED_HOSTS` and the trusted ones: the dev client on `localhost` or
+   of reach.
+
+   A random website cannot send writes from a browser. Browsers add a
+   `Sec-Fetch-Site` header that says where a request comes from, and nginx
+   and the server both refuse a request whose header says `cross-site`,
+   token or no token. Browsers send that header only to HTTPS and loopback
+   addresses, though. On a plain-HTTP address in your local network (LAN),
+   such as `http://nas.local:3000`, the server reads the `Origin` header
+   instead. It refuses every origin except the UI's own address, a host in
+   `ALLOWED_HOSTS` and the trusted origins: the dev client on `localhost` or
    `127.0.0.1` (ports 3000, 4173 and 5173), any Chrome extension (only the
-   ids in `EXTENSION_ORIGINS` once that is set) and `CORS_ORIGINS`. These
-   three settings go in the same `.env`, and the stack passes them to the
-   server. A link or an image sends no `Origin`, so its GET reaches the token
-   check, and nginx adds the token. A summary GET only reads: a new one
-   takes the POST the video page sends. Behind a plain-HTTP proxy of
-   your own, in front of the `client` container or in its place, pass the
-   browser's `Host` on (nginx `proxy_set_header Host $host`, Apache
-   `ProxyPreserveHost On`), so the server's DNS-rebinding guard sees the name
-   the browser used, and list that host in `ALLOWED_HOSTS` unless it is
-   loopback. Without the entry the server's Host check answers 403 to every
-   request. A proxy that rewrites `Host` instead gets that 403 on writes
-   alone, since an `X-Forwarded-Host` counts only for a loopback or listed
-   name.
-   The pages the `client` container serves also refuse to load inside
-   another site's frame, so a hostile page cannot lay the UI under a decoy
-   and steer your clicks; an iframe embed, such as a dashboard panel, does
-   not work for the same reason.
+   ids in `EXTENSION_ORIGINS` once that is set) and `CORS_ORIGINS`. Put
+   `ALLOWED_HOSTS`, `EXTENSION_ORIGINS` and `CORS_ORIGINS` in the same
+   `.env`; the stack passes them to the server. A link or an image sends its
+   GET without an `Origin`, so that GET reaches the token check. nginx adds
+   the token to it. A summary GET only reads, though: only the POST that the
+   video page sends makes a new summary.
+
+   If you run a plain-HTTP proxy of your own, in front of the `client`
+   container or in its place, pass the browser's `Host` header on (nginx
+   `proxy_set_header Host $host`, Apache `ProxyPreserveHost On`). The
+   server's Host check needs the name the browser used. That check stops DNS
+   rebinding, a trick in which a hostile site makes its own domain name
+   resolve to your server's address. List that host in `ALLOWED_HOSTS` too,
+   unless it is loopback. Without the entry, the Host check answers 403 to
+   every request. A proxy that rewrites `Host` instead gets a 403 on
+   writes alone, from the `Origin` check, because the server counts an
+   `X-Forwarded-Host` header only for a loopback or listed name.
+
+   The pages the `client` container serves also refuse to load inside a
+   frame on another site. A hostile page therefore cannot show the UI under
+   a decoy and trick you into clicking its buttons. An iframe embed, such as
+   a dashboard panel, does not work for the same reason.
 
 3. Bring the stack up:
    ```bash
    docker compose up -d --build --wait
    ```
-   `--wait` returns once every service reports healthy. Elasticsearch gets
-   there when the cluster takes index work. The server and the UI only have to
-   answer their liveness probe, `/health/live`, which they do with the cluster
-   down as well.
+   `--wait` returns once every service reports healthy. Elasticsearch reports
+   healthy when the cluster accepts index work. The server and the UI only
+   have to answer their liveness probe, `/health/live`, and they answer it
+   even while the cluster is down.
    - Web UI: `http://<host>:3000`
    - API: `http://<host>:3001` (`/health`, `/api/...`)
    - First searchable content appears after `POST /api/videos/refreshCache`
@@ -102,24 +136,26 @@ points at `http://<host>:3001`.
 docker compose pull && docker compose up -d --build --wait
 ```
 
-After an upgrade, check the boot log for "its index predates the current
-mapping": each folder it names needs a full reindex, `POST
-/api/videos/refreshCache` without `onlyMissing` (a run with `onlyMissing`
-skips every folder that already has an index).
+After an upgrade, check the boot log for the warning "its index predates
+the current mapping". Each folder it names needs a full reindex:
+`POST /api/videos/refreshCache` without `onlyMissing`, because a run with
+`onlyMissing` skips every folder that already has an index.
 Elasticsearch data is rebuildable at any time. The video folders are the
 store of record.
 
 ### yt-dlp in the image
 
 `server/Dockerfile` pins yt-dlp (`ARG YTDLP_VERSION`) and installs it with the
-`pin`, `pin-curl-cffi` and `pin-deno` extras (`ARG YTDLP_EXTRAS`), so every
-library it loads has a fixed version as well, and a rebuild changes nothing
-until you bump the argument. curl_cffi is what `impersonate: true` needs.
-yt-dlp-ejs and deno solve the JavaScript challenges YouTube puts in front of a
-download. yt-dlp starts deno with no permissions. The player code it runs can
-neither open a connection, not even to the `client` proxy that adds the token,
-nor read the environment that holds the API keys. The boot log names the
-version: `yt-dlp version: ...`.
+`pin`, `pin-curl-cffi` and `pin-deno` extras, yt-dlp's optional dependency
+sets (`ARG YTDLP_EXTRAS`). Every library yt-dlp loads then has a fixed
+version as well, and a rebuild changes nothing until you change the
+argument. curl_cffi, the library that lets yt-dlp pass for a browser, is what
+`impersonate: true` needs. yt-dlp-ejs and deno solve the JavaScript
+challenges YouTube puts in front of a download. yt-dlp starts deno with no
+permissions, so the YouTube player code that deno runs can neither open a
+connection, not even to the `client` proxy that adds the token, nor read the
+environment that holds the API keys. The boot log names the version:
+`yt-dlp version: ...`.
 
 ### Restarts and the download queue
 
