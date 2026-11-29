@@ -351,8 +351,9 @@ describeIntegration('Elasticsearch integration', () => {
   it('serves every folder of a typed search when one video carries more comment text than the highlighter analyzes', async () => {
     await seedHighlightFolders();
 
-    // The deep suite's scenario on a cluster: the service caps the highlighter,
-    // so neither the two-folder page nor the heavy folder alone loses a hit
+    // The scenario of deepServer.integration.test.ts, on a real cluster: the
+    // service caps the highlighter, so neither the two-folder page nor the
+    // heavy folder alone loses a hit
     const page = await searchVideosWithTotal('film', 'date-desc', [SCRATCH_FOLDER, SECOND_SCRATCH_FOLDER]);
     expect(page.total).toBe(3);
     expect(page.videos.map((item) => item.baseName).sort()).toEqual([
@@ -395,7 +396,8 @@ describeIntegration('Elasticsearch integration', () => {
     // statistics of both folders (dfs_query_then_fetch) the title match wins,
     // once the phrase also goes out as typed: the fuzzy clause alone expanded
     // to nothing in the second folder's titles, which kept its title
-    // statistics out of the DFS round, and this test failed on a real cluster.
+    // statistics out of the distributed frequency search (DFS) round, and this
+    // test failed on a real cluster.
     const titled = await createIndexVersion(SCRATCH_FOLDER);
     await bulkIndexDocuments(titled, [toDocument(video('20240101_tytul', 'Rakieta na Marsa'))], false);
     await promoteIndexVersion(SCRATCH_FOLDER, titled);
@@ -458,9 +460,9 @@ describeIntegration('Elasticsearch integration', () => {
     );
     await promoteIndexVersion(SCRATCH_FOLDER, indexName);
 
-    // The service's own match over its fields, the phrase as typed and within
-    // the typo budget: with the file name among them at ^4, the second file's
-    // words lifted it above the first
+    // The service's own match over its fields, the phrase as typed and with
+    // fuzziness AUTO (a few typos allowed): with the file name among them at a
+    // boost of 4, the second file's words lifted it above the first
     const asTyped = { query: 'robot', fields: SEARCH_FIELDS, type: 'best_fields' as const };
     const response = await esClient.search({
       index: indexName,
@@ -471,7 +473,7 @@ describeIntegration('Elasticsearch integration', () => {
     expect(scores[0]).toBe(scores[1]);
   });
 
-  // The scenarios below are the twins of the fake's own tests: the same
+  // The scenarios below are twins of tests in fakeElasticsearch.test.ts: the same
   // scenario name, the same expectation, once against the fake and once here.
 
   it('refuses a page past the result window the way Elasticsearch does', async () => {
@@ -681,8 +683,9 @@ describeIntegration('Elasticsearch integration', () => {
       expect((await getVideoByFilePath('20240101_plik_a.webp'))?.baseName).toBe('20240101_plik_a');
       expect(await getVideoByFilePath('missing.mp4')).toBeNull();
 
-      // A should list on its own needs one match by default: the fake assumes
-      // exactly that for a bool query without minimum_should_match
+      // A bool query whose only clauses are should clauses needs one of them to
+      // match by default: the fake assumes exactly that when the query sets no
+      // minimum_should_match
       const bare = await esClient.search({
         index: indexName,
         query: { bool: { should: [{ term: { videoPath: '20240102_plik_b.mp4' } }] } },
@@ -801,7 +804,8 @@ describeIntegration('Elasticsearch integration', () => {
     });
     expect(mapping[indexName]?.mappings._meta).toEqual({ analysis_version: 1 });
 
-    // So the boot check has nothing to say about a folder built under it
+    // So the boot check (warnOnLegacyMappings) has nothing to say about a
+    // folder built with the current mapping
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     try {
       await warnOnLegacyMappings([SCRATCH_FOLDER]);

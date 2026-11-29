@@ -11,12 +11,13 @@ or the whole repo against the videodeck threat model. Pair with
 1. Network requests in: loopback host by default, Host-header allowlist
    (`ALLOWED_HOSTS`), opt-in remote auth with API token.
 2. User-shaped URLs: no raw `fetch` of user input; channel URLs validated
-   as YouTube URLs and rebuilt from their host and path; loopback and
-   internal targets blocked.
-3. User-shaped yt-dlp arguments: only the exact flag names in
-   `ALLOWED_EXTRA_ARGS` (`server/src/services/folderConfig.ts`) pass, each
-   with a checked value, and every download, update, repair and listing
-   adds `--ignore-config`.
+   as YouTube URLs, and yt-dlp gets a copy rebuilt from only their host and
+   path; loopback and internal targets blocked.
+3. User-shaped yt-dlp arguments: a folder config may pass yt-dlp only the
+   exact flag names in `ALLOWED_EXTRA_ARGS`
+   (`server/src/services/folderConfig.ts`), each with a value of a checked
+   shape. Every download, metadata update, repair and channel listing adds
+   `--ignore-config`, so yt-dlp reads no configuration file of its own.
 4. Untrusted text in and out: video metadata parsed with zod, rendered by
    React escaping.
 5. LLM output: OpenAI responses are data, parsed with zod, never
@@ -31,8 +32,10 @@ or the whole repo against the videodeck threat model. Pair with
    no new fetch or shell path.
 3. Grep the diff for tokens, URLs, file paths and flag strings.
 4. Check dependencies: lockfile diff reviewed, one package per change,
-   holds respected (`.github/dependabot.yml`, explained in CONTRIBUTING.md:
-   typescript and @types/node majors, jsdom minor and patch releases).
+   dependency holds respected. A hold is an update Dependabot skips on
+   purpose: `.github/dependabot.yml` lists them and CONTRIBUTING.md says
+   why. Today they are new major versions of typescript and @types/node,
+   and every minor or patch release of jsdom.
 5. Check the fix matches the vulnerability, not the symptom.
 
 ## Output format
@@ -54,5 +57,5 @@ or the whole repo against the videodeck threat model. Pair with
 
 Findings need file and line evidence, never vibes. A blocked finding says
 what an attacker can do with it. No widened allowlist (`ALLOWED_HOSTS`,
-`ALLOWED_EXTRA_ARGS`) without a written reason and a test for the vector it
-reopens, no secrets in the diff.
+`ALLOWED_EXTRA_ARGS`) without a written reason and a test that tries the
+attack the wider list could let back in, and no secrets in the diff.

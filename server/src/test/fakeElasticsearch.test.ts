@@ -79,7 +79,7 @@ describe('FakeElasticsearch controls', () => {
       body: `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`,
     });
 
-  /** `_msearch` NDJSON: a header line and a body line per search */
+  /** `_msearch` NDJSON (newline-delimited JSON): a header line and a body line per search */
   const msearch = (lines: unknown[]) =>
     fetch(`${baseUrl}/_msearch`, {
       method: 'POST',
@@ -168,7 +168,8 @@ describe('FakeElasticsearch controls', () => {
       return { status: response.status, error: ((await response.json()) as { error?: unknown }).error };
     };
 
-    // Every key the service sends, a relevance page's DFS statistics included
+    // Every key the service sends, including the search_type that asks for
+    // distributed frequency search (DFS) statistics on a relevance page
     const served = await msearch([
       {
         index: ['videos_alias'],
@@ -752,8 +753,8 @@ describe('FakeElasticsearch controls', () => {
   });
 
   it('scores a bool query by the must and should clauses a document matches, filters aside', async () => {
-    // The comment match goes in first: under one score for every bool query,
-    // the fake kept that order and read no field weight
+    // The comment match goes in first: when the fake gave every bool query the
+    // same score, it kept that order and read no field weight
     await putDocument('bool-score-comment', {
       title: 'Odcinek',
       commentsText: 'rakietaunikat super',
@@ -1015,7 +1016,7 @@ describe('FakeElasticsearch controls', () => {
     }
   });
 
-  it('settles abandoned once a held request loses its client, and not before', async () => {
+  it('settles the abandoned promise once a held request loses its client, and not before', async () => {
     const hold = fake.holdRequestsMatching('/_cluster/health');
     try {
       let abandoned = false;
@@ -1057,8 +1058,9 @@ describe('FakeElasticsearch controls', () => {
   });
 
   it('starts every test from an empty fixture index', async () => {
-    // Declared last, so in file order, the order PR CI runs, every test that
-    // writes into the fixture index has run before this one reads it
+    // Declared last, so in file order, which is the order CI uses on a pull
+    // request, every test that writes into the fixture index has run before
+    // this one reads it
     const total = ((await (await search()).json()) as { hits: { total: { value: number } } }).hits.total.value;
 
     expect(total).toBe(0);

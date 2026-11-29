@@ -174,7 +174,8 @@ export async function mockApi(page: Page, handlers: MockApiHandlers = {}): Promi
     await route.fulfill(json(body));
   });
   await context.route('**/api/videos/**/summary', async (route) => {
-    // A GET reads what is stored, nothing here; the button's POST makes it
+    // A GET reads the stored summary, and this mock stores none; the button's
+    // POST generates one
     const body =
       route.request().method() === 'POST'
         ? { status: 'ready', summary: 'Streszczenie E2E' }

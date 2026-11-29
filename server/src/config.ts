@@ -5,7 +5,8 @@ import { readApiToken } from './utils/apiToken';
  * Every value but ELASTICSEARCH_URL is read lazily (per call), so importing
  * this module never throws: the server validates at startup and tests can
  * set/clear the environment freely. ELASTICSEARCH_URL is read once, when the
- * module loads, so whatever points it elsewhere has to run first.
+ * module loads, so anything that sets it (the .env loader in index.ts, a
+ * test) has to run before this module is imported.
  *
  * This module does not load .env: the entry point (index.ts) does that before
  * its first import, and a test that imports the app reads no .env at all.
@@ -83,8 +84,9 @@ export function isTokenRequired(): boolean {
  * Extra browser origins allowed by CORS, on top of the built-in defaults:
  * the local dev client (localhost on the known dev ports) and Chrome
  * extensions. Meant for another port or subdomain of the API's own site: the
- * guard in routes/http.ts answers 403 to every request a browser marks
- * cross-site before it reads this list (#132), listed or not.
+ * access check in routes/http.ts answers 403 to every request whose
+ * Sec-Fetch-Site header says cross-site, before it looks at this list, so a
+ * cross-site origin is refused even when it is listed here (PR #132).
  */
 export function getCorsOrigins(): string[] {
   return (process.env.CORS_ORIGINS ?? '')
@@ -97,11 +99,13 @@ export function getCorsOrigins(): string[] {
  * Extra hosts accepted in the `Host` header, on top of the loopback defaults
  * (localhost, 127.0.0.1, [::1]). Needed together with `HOST=0.0.0.0` for LAN
  * use: every name/IP the clients will use must be listed, or the server
- * answers 403. This is the DNS-rebinding guard: a malicious domain resolving
- * to 127.0.0.1 sends its own Host header and gets refused.
+ * answers 403. The Host check in app.ts (createHostGuard) reads this list to
+ * stop DNS rebinding: a malicious domain resolving to 127.0.0.1 sends its own
+ * Host header and gets refused.
  *
- * Where the browser sends no Sec-Fetch-Site (a plain-HTTP LAN address), the
- * auth guard also accepts an Origin on these hosts, on any port.
+ * Where the browser sends no Sec-Fetch-Site header (a page served over plain
+ * HTTP from a local network address), the access check in routes/http.ts also
+ * accepts an Origin on one of these hosts, on any port.
  */
 export function getAllowedHosts(): string[] {
   return (process.env.ALLOWED_HOSTS ?? '')
@@ -127,12 +131,13 @@ export function getExtensionOrigins(): string[] | undefined {
 }
 
 /**
- * Rate limit for the HTTP server (requests per window per IP). Generous by
- * default: the client polls the queue every 1.5 s while jobs run. A browser's
- * media read, a GET of a file that names its folder and carries no body, is not
- * counted once the auth on /api allows it (isMediaRead in app.ts), so the
- * budget covers the API calls and every request the auth refuses, a guessed
- * token among them. `RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW_MS` override.
+ * Rate limit for the HTTP server (requests per window per IP address).
+ * Generous by default: the client polls the queue every 1.5 s while jobs run.
+ * A browser's media read (a GET of a file that names its folder and carries
+ * no body) is not counted once the access check on /api allows it (isMediaRead
+ * in app.ts). The limit therefore covers the API calls plus every request the
+ * access check refuses, including one with a guessed token.
+ * `RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW_MS` override.
  */
 export function getRateLimitMax(): number {
   const parsed = Number.parseInt(process.env.RATE_LIMIT_MAX ?? '', 10);

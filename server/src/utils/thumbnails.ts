@@ -1,9 +1,11 @@
 /**
  * Which file is the thumbnail of a video: one rule for the search index and
- * the folder console. The console used to count any image named after the
- * stem while the index took `.webp` and `.jpg` only, so a video the index
- * skipped for "missing thumbnail" showed no gap and offered no repair. The
- * file route takes its image types from here as well.
+ * the channel console (the client's /download page). The console used to
+ * count any image named after the stem (the file name a video's files share,
+ * without the extension) while the index took `.webp` and `.jpg` only, so a
+ * video the index skipped as "missing thumbnail" showed nothing missing in
+ * the console and offered no repair. The file route takes its image types
+ * from here as well.
  */
 
 /** The image formats of a thumbnail, most preferred first, each with the content type it is served as */
@@ -14,7 +16,7 @@ const THUMBNAIL_FORMATS = new Map([
   ['png', 'image/png'],
 ]);
 
-/** Extensions of a plain sidecar (`<stem>.webp`), most preferred first, matched without case */
+/** Extensions of a plain thumbnail file (`<stem>.webp`), most preferred first, matched case-insensitively */
 const PLAIN_EXTENSIONS = [...THUMBNAIL_FORMATS.keys()];
 
 /**
@@ -26,11 +28,13 @@ const PLAIN_EXTENSIONS = [...THUMBNAIL_FORMATS.keys()];
 const VARIANT = /^(?:[^.]*_)?(\d+)\.(?:webp|jpe?g|png)$/i;
 
 /**
- * A name that makes `<stem>.<part>` a video of its own: its metadata or its
- * media. Restricted names keep a title's dot, so "Part 1.5" is the video
- * `<stem>.5` beside "Part 1". Read as Part 1's, its plain thumbnail looks like
- * a numbered size and its plain subtitle like a language (utils/vttUtils.ts).
- * Its names share the `<stem>.` prefix, so the same pass sees them.
+ * A name that makes `<stem>.<part>` a video of its own, a sibling video: its
+ * metadata or its media file. File names written with --restrict-filenames
+ * keep the dot of a title, so "Part 1.5" is the video `<stem>.5` next to
+ * "Part 1". Taken for files of Part 1, the sibling's plain thumbnail would
+ * look like a numbered thumbnail size and its plain subtitle like a language
+ * track (utils/vttUtils.ts). The sibling's names share the `<stem>.` prefix,
+ * so the same pass over the folder listing sees them.
  */
 const SIBLING_VIDEO = /^([^.]+)\.(?:info\.json|mp4|mkv)$/i;
 
@@ -43,7 +47,7 @@ export function siblingVideoPart(rest: string): string | undefined {
   return SIBLING_VIDEO.exec(rest)?.[1];
 }
 
-/** What the names under `<stem>.` hold: the plain sidecar, the numbered sizes, the sibling videos */
+/** What the names under `<stem>.` hold: the plain thumbnail, the numbered sizes, the sibling videos */
 interface StemImages {
   plain: { file: string; rank: number } | undefined;
   variants: Array<{ file: string; level: number; bareLevel: string | undefined }>;
@@ -83,10 +87,11 @@ function scanStem(stem: string, files: Iterable<string>): StemImages {
 
 /**
  * The thumbnail of the video with this stem among a folder's file names, or
- * undefined when it has none. A plain sidecar wins, `.webp` over `.jpg`,
- * `.jpeg` and `.png`; without one, the highest numbered variant does. That
- * second rule is what keeps a channel downloaded with `--write-all-thumbnails`
- * in thumbnails: its only images are variants.
+ * undefined when it has none. A plain thumbnail (`<stem>.<ext>`) wins,
+ * `.webp` over `.jpg`, `.jpeg` and `.png`; without one, the highest numbered
+ * variant does. That second rule is what gives a channel downloaded with
+ * `--write-all-thumbnails` its thumbnails: its only images are numbered
+ * variants.
  */
 export function findThumbnailFile(stem: string, files: Iterable<string>): string | undefined {
   const { plain, variants, siblingLevels } = scanStem(stem, files);

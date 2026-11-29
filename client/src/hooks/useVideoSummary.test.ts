@@ -23,7 +23,10 @@ function expectNoToast(): void {
   expect(toast.error).not.toHaveBeenCalled();
 }
 
-/** The 403 that server/src/routes/http.ts answers an unmarked write from an untrusted origin with */
+/**
+ * The 403 that server/src/routes/http.ts answers to a write without a
+ * Sec-Fetch-Site header from an origin it does not trust
+ */
 const FOREIGN_ORIGIN_REFUSAL = {
   error: 'Forbidden',
   message:
@@ -142,7 +145,7 @@ describe('useVideoSummary', () => {
     expectNoToast();
   });
 
-  it('generate() names the missing key when the POST answers 503', async () => {
+  it('generate() names the settings that turn summaries on when the POST answers 503', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
     fetchMock.mockResolvedValueOnce(json({ error: 'Summaries are disabled' }, 503));
     const { result } = await renderRead();
@@ -189,8 +192,9 @@ describe('useVideoSummary', () => {
       shown: 'Missing or invalid API token',
     },
     { status: 429, body: { error: 'Too many requests' }, shown: 'Too many requests' },
-  ])('generate() shows what the guard said when the POST answers $status', async ({ status, body, shown }) => {
-    // The guard's text names the setting that lets the request in, as the other writes show it
+  ])('generate() shows the refusal message when the POST answers $status', async ({ status, body, shown }) => {
+    // The refusal names the setting that would let the request in, and the hook
+    // shows it the way the other writes do
     fetchMock.mockResolvedValueOnce(json({ status: 'none', canGenerate: true }));
     fetchMock.mockResolvedValueOnce(json(body, status));
     const { result } = await renderRead();

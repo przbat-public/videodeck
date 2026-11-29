@@ -60,9 +60,10 @@ function pythonDumps(value: unknown, ensureAscii: boolean): string {
 }
 
 /**
- * Tab indents, CRLF line ends, a tab after every colon and every closing
- * bracket on a line of its own, an empty list's too: a file formatted by hand
- * on Windows. A tab or a CR then sits where the scan must see past whitespace
+ * Tab indents, Windows line ends (carriage return and line feed, CRLF), a tab
+ * after every colon and every closing bracket on a line of its own, an empty
+ * list's too: a file formatted by hand on Windows. A tab or a carriage return
+ * then sits where the scan must see past whitespace
  * to judge a value, after a key's colon and inside an empty comment list.
  * JSON.stringify with a tab indent puts neither there: it writes `": "` and
  * `[]`.

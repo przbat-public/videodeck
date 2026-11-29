@@ -48,7 +48,7 @@ function renderMenu(
 }
 
 describe('sectionsSignature', () => {
-  it('counts the confirm text the dialog renders', () => {
+  it('includes the confirm text the dialog renders', () => {
     // The provider keeps the sections it holds while the signature stays the
     // same, so reworded confirm text has to change it or the dialog keeps the
     // old words

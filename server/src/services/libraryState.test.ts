@@ -21,13 +21,16 @@ import {
  * revision it carries, and the watcher that keeps both honest while the app
  * runs.
  *
- * Every test works on temp directories it creates, and all but one leave
- * inotify alone: the watch factory is injected, so an event is a call the test
- * makes and the clock is a fake one it advances. The exception spies on the
- * real `fs.watch` only to see which directories the default factory arms and
- * how, and delivers no event. What is left to the platform is real event
- * coalescing and error delivery, neither of which the service relies on (the
- * reconcile decides, the backstop covers a dropped event).
+ * Every test works on temp directories it creates, and all but one leave the
+ * operating system's file watching (inotify on Linux) alone: the watch factory
+ * is injected, so an event is a call the test makes and the clock is a fake
+ * one it advances. The exception spies on the real `fs.watch` only to see
+ * which directories the default factory arms and how, and delivers no event.
+ * What is left to the platform is real event coalescing and error delivery,
+ * neither of which the service relies on: the reconcile (reconcileLibrary,
+ * which re-reads the disk) decides what the library holds, and the backstop,
+ * a reconcile at least once a minute (LIBRARY_WATCH_BACKSTOP_MS), covers a
+ * dropped event.
  */
 
 /** Put an environment variable back the way this file found it */
@@ -431,7 +434,8 @@ describe('libraryState', () => {
     startLibraryWatch();
 
     // A recursive watch also hears every write a download makes in a channel
-    // folder, and off macOS Node builds it from one watch per file it holds.
+    // folder, and outside macOS Node builds it from one watch per file the
+    // folder holds.
     // The volume directory and each drive on it decide the list; the channel
     // folders below them are never armed.
     expect(watch.mock.calls.filter(([, options]) => isRecursiveWatch(options))).toEqual([]);

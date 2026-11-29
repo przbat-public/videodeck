@@ -37,17 +37,24 @@ Name what the change trusts and what can reach it:
    Channel URLs are validated as YouTube channel URLs before yt-dlp sees
    them: `isYoutubeChannelUrl` in `shared/youtube.ts` when a config is
    saved, and `toChannelUrl` in `server/src/routes/folder/playlist.ts`
-   again before the playlist fetch, which hands yt-dlp the URL rebuilt from
-   its host and path. Internal and loopback targets stay blocked.
-3. **User-shaped yt-dlp arguments.** A folder config's `extraArgs` passes
+   again right before the channel's playlist is fetched. That second check
+   also rebuilds the URL from its host and path alone, and yt-dlp gets the
+   rebuilt copy, because Python's URL parser can read the original text as
+   another host. Internal and loopback targets stay blocked.
+3. **User-shaped yt-dlp arguments.** A folder config's `extraArgs` may hold
    only the exact flag names in `ALLOWED_EXTRA_ARGS`
-   (`server/src/services/folderConfig.ts`), each with a checked value.
-   Anything else is refused when the config is saved, dropped with its
-   value when a hand-edited file is read, and refused again before spawn;
-   every download, update, repair and listing adds `--ignore-config`. A flag
-   joins the list only if it runs no command, reads no file and fetches no
-   code: `--js-runtimes` and `--remote-components` stay out, because the
-   deno sandbox depends on yt-dlp's pinned runtime and bundled solver.
+   (`server/src/services/folderConfig.ts`), each with a value of a checked
+   shape. Anything else is refused when the config is saved, dropped
+   together with its value when a hand-edited `config.json` is read, and
+   refused once more right before yt-dlp starts. Every download, metadata
+   update, repair and channel listing also adds `--ignore-config`, so
+   yt-dlp reads no configuration file of its own. A flag joins the list only
+   if it runs no command, reads no file and fetches no code. `--js-runtimes`
+   and `--remote-components` stay out: yt-dlp solves YouTube's JavaScript
+   challenges in deno, which it starts with no permissions, and that
+   sandbox holds only while yt-dlp runs the deno and the solver scripts the
+   image pins. The first flag would swap in another runtime, the second
+   would download the solver code.
 4. **Untrusted text in and out.** Video titles, descriptions, comments and
    transcripts are attacker-influenced data, parsed with zod
    (`shared/schemas.ts`) and rendered by React, which escapes output. Any
@@ -56,18 +63,46 @@ Name what the change trusts and what can reach it:
    with zod before use. Video text that reaches the prompt is treated as
    prompt content, never as configuration.
 
+How the server answers a request to `/api`: the Host check runs in
+`server/src/app.ts`, the rest in `server/src/routes/http.ts`. The trusted
+list holds localhost and 127.0.0.1 on the dev client ports 3000, 4173 and
+5173, the origins in `CORS_ORIGINS`, and Chrome extensions (only those in
+`EXTENSION_ORIGINS` when it is set). The address the browser used is the
+`X-Forwarded-Host` the bundled nginx sets, counted only for a loopback or
+`ALLOWED_HOSTS` name. A request without that header uses its `Host`, and one
+whose forwarded name is not trusted has no address to match.
+
+```mermaid
+flowchart TD
+  request["Request to /api"] --> host{"Host header loopback or in ALLOWED_HOSTS?"}
+  host -->|no| refused["403 Forbidden"]
+  host -->|"yes, or no Host header"| site{"Sec-Fetch-Site header?"}
+  site -->|"cross-site"| refused
+  site -->|"same-site"| listed{"Origin on the trusted list?"}
+  site -->|"same-origin, or the value none"| token{"API token configured?"}
+  site -->|"no header: plain HTTP to a non-loopback address, or curl"| origin{"Origin header?"}
+  listed -->|no| refused
+  listed -->|yes| token
+  origin -->|"none: curl, a link, an image"| token
+  origin -->|"trusted, the address the browser used, or an ALLOWED_HOSTS host"| token
+  origin -->|"null, unreadable or any other"| refused
+  token -->|"yes, and the request carries it"| allowed["Request goes on"]
+  token -->|"no, and REQUIRE_API_TOKEN is off"| allowed
+  token -->|"wrong or missing token, or REQUIRE_API_TOKEN on with no token set"| unauthorized["401 Unauthorized"]
+```
+
 ## Boundary rules (no exceptions)
 
 - **Always:** validate at the boundary with zod, never `as`-cast network
   data; keep secrets in `server/.env` only; keep the Host allowlist and
   the yt-dlp argument allowlist intact.
 - **Ask first:** widening `ALLOWED_HOSTS` or `ALLOWED_EXTRA_ARGS`, adding an
-  outbound fetch target, any new dependency, any change to auth or CORS
-  (`server/src/routes/http.ts`).
+  outbound fetch target, any new dependency, any change to auth or to the
+  Cross-Origin Resource Sharing (CORS) rules (`server/src/routes/http.ts`).
 - **Never:** pass user-controlled URLs to `fetch` or a shell, commit real
   `server/.env` values, add a flag to `ALLOWED_EXTRA_ARGS` without a test
-  for the vector it reopens, drop `--ignore-config`, log secrets or API
-  tokens.
+  that tries the attack it could let back in, drop `--ignore-config`, log
+  secrets or API tokens.
 
 ## OWASP checks mapped to this app
 
@@ -87,8 +122,11 @@ Name what the change trusts and what can reach it:
   must validate the folder path against the allowed list
   (`requireAllowedFolder` in `server/src/routes/folder/guards.ts`). The
   comparison itself is `findConfiguredFolder` in
-  `server/src/utils/videoPathUtils.ts`, which the file route and the
-  single-video lookup share.
+  `server/src/utils/videoPathUtils.ts`. Two other places decide through the
+  same function: the file route that serves video bytes
+  (`server/src/routes/videos/files.ts`) and the lookup of one video in
+  Elasticsearch (`trustedVideo` in `server/src/services/elasticsearch/search.ts`),
+  which drops a hit that points outside the configured folders.
 - **Security misconfiguration.** Defaults stay safe: loopback host, token
   optional only when self-hosting deliberately, CORS origins opt-in.
 - **SSRF.** Covered by the threat model above; new outbound calls reuse
@@ -119,13 +157,13 @@ Review the `pnpm-lock.yaml` diff on every upgrade.
 | --- | --- |
 | "It is a local tool, no one can reach it" | LAN deployments and rebinding attacks reach it anyway. |
 | "One extra fetch is fine" | Unvalidated outbound calls are how SSRF starts. |
-| "The flag is harmless here" | yt-dlp's parser turns harmless-looking entries into other flags (`--alias`, clustered short options, prefixes); the allowlist takes exact names only. |
+| "The flag is harmless here" | yt-dlp's option parser can turn a harmless-looking entry into another flag: `--alias` defines new options, short options bundle (`-ia` is `-i` plus `-a`), and any unambiguous prefix of a long option counts as that option. The allowlist takes exact names only. |
 | "I will rotate the token later" | A leaked secret is live until rotated. |
 
 ## Red Flags
 
 - `fetch(userInput)` or shell string building with user input
-- A new `ALLOWED_EXTRA_ARGS` entry without a test, or a download, update, repair or listing run without `--ignore-config`
+- A new `ALLOWED_EXTRA_ARGS` entry without a test, or a yt-dlp run for a download, metadata update, repair or channel listing without `--ignore-config`
 - A real token or password in a diff
 - A new route without auth or folder-path validation
 - A dependency bump with an unreviewed lockfile diff

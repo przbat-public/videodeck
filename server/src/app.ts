@@ -47,7 +47,8 @@ interface HealthCheck {
  * Whether a probe may answer from the previous check. Only a healthy answer is
  * cached: while Elasticsearch is down, or refuses writes, every probe runs (a
  * refused connection is instant and silent), so the client sees the recovery
- * as soon as it happens instead of a stale answer for the TTL.
+ * as soon as it happens instead of a stale answer for up to five seconds, the
+ * cache's time to live (TTL, HEALTH_CACHE_TTL_MS).
  */
 function isFreshHealthyCheck(check: HealthCheck | null, now: number): check is HealthCheck {
   return check?.esUp === true && check.writes !== 'refused' && now - check.checkedAt <= HEALTH_CACHE_TTL_MS;
@@ -61,10 +62,10 @@ export interface CreateAppOptions {
 }
 
 /**
- * The server image's healthcheck asks this path every 30 s. A log line per
- * probe buried the requests an operator reads the log for, so a probe that
- * answers 200 is counted in the metrics and left out of the log. Anything
- * else it answers still gets a line.
+ * The Docker healthcheck of the server image requests this path every 30 s.
+ * A log line per probe buried the requests an operator reads the log for, so
+ * a probe that answers 200 is counted in the metrics and left out of the log.
+ * A probe that gets any other answer still gets a line.
  */
 const LIVENESS_PATH = '/health/live';
 
@@ -99,19 +100,24 @@ function requestLogger(req: Request, res: Response, next: NextFunction): void {
 }
 
 /**
- * The browser's media reads: a thumbnail per result card and range after range
- * while the player streams, far more requests than the API calls the request
- * budget is sized for. They skip the budget, so a long results page no longer
- * runs it out and blanks its own thumbnails. Only a read that names its folder
- * qualifies: without `?folder=` the route asks Elasticsearch where the file
- * lives, and that lookup stays on the budget. So does a read that declares a
- * body, which no img or video element sends: a JSON-typed one goes through the
- * parser, and a broken one ends in the error log, so any read with a body pays
- * like an API call. The limiter asks the auth decision on top of this
- * (createApp), so a read the guard refuses counts too. There is no exemption
- * by address either, because behind the dev proxy, or any proxy on the same
- * host without TRUST_PROXY, every client is loopback. At the app level
- * `req.path` is the whole path, `/api` included.
+ * The browser's media reads: one thumbnail per result card, and one HTTP
+ * Range request after another while the video player streams. They far
+ * outnumber the API calls the rate limit is sized for, so they are not
+ * counted against it; otherwise a long results page could use up the limit
+ * and then fail to load its own thumbnails.
+ *
+ * Only a read that names its folder qualifies. Without `?folder=` the route
+ * asks Elasticsearch where the file lives, and that lookup still counts. So
+ * does a read that declares a body, which no img or video element sends: a
+ * JSON-typed body goes through the JSON parser, and a malformed one ends up
+ * in the error log, so any read with a body counts like an API call.
+ *
+ * The rate limiter also asks the access check for /api (createAuthorizer in
+ * routes/http.ts, wired up in createApp), so a read that check refuses still
+ * counts. There is no exemption by client address either: behind the dev
+ * proxy, or behind any proxy on the same host without TRUST_PROXY, every
+ * client arrives from the loopback address. At the app level `req.path` is
+ * the whole path, `/api` included.
  */
 function isMediaRead(req: Request): boolean {
   return (
@@ -138,8 +144,10 @@ function hasNoBody(req: Request): boolean {
  * this check such a page could drive the local API like the real client.
  * Loopback hosts are always allowed; `extraHosts` (ALLOWED_HOSTS) extends
  * the list for LAN setups. Requests without a Host header (HTTP/1.0) pass.
- * The auth guard reads the same list for the pages it trusts on a request
- * without Sec-Fetch-Site (routes/http.ts).
+ * The access check in routes/http.ts reads the ALLOWED_HOSTS part of this
+ * list: on a request that arrives without the Sec-Fetch-Site header, it also
+ * trusts a page whose Origin is on one of those hosts, on any port, unless
+ * the name is a loopback one.
  */
 function createHostGuard(extraHosts: readonly string[]): (req: Request, res: Response, next: NextFunction) => void {
   const allowed = new Set(['localhost', '127.0.0.1', '::1', ...extraHosts]);
@@ -232,10 +240,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const extensionOrigins = getExtensionOrigins();
   const allowedHosts = getAllowedHosts();
 
-  // One auth decision for the two places that need it: the guard on /api and
-  // /metrics below, and the rate limit, which must not wave through a read
-  // the guard refuses. ALLOWED_HOSTS also names the hosts whose pages it
-  // trusts on a request the browser sends without Sec-Fetch-Site.
+  // One access check for the two places that need it: the middleware on /api
+  // and /metrics below, and the rate limit, which must not skip counting a
+  // read that the middleware refuses. ALLOWED_HOSTS also lists the hosts
+  // whose pages the check trusts when the browser sends a request without the
+  // Sec-Fetch-Site header.
   const authorize = createAuthorizer(readApiToken(options.apiToken), isTokenRequired(), {
     extraOrigins: extraCorsOrigins,
     extensionOrigins,
@@ -249,10 +258,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
   // Broad-but-bounded rate limit: stops runaway scripts and the browser tab
   // from hammering the server; the queue poll (1.5 s) stays far below it.
-  // The file route stays behind it as well: a media read (isMediaRead) skips
-  // the count only when the auth lets it through, so a guess at the token is
-  // still counted, as is a file read that asks Elasticsearch for its folder.
-  // Mounting the route ahead of the limiter would give both up.
+  // The file route stays behind the limiter as well. A media read
+  // (isMediaRead) is left out of the count only when the access check allows
+  // it, so a request with a guessed token is still counted, and so is a file
+  // read that has to ask Elasticsearch for its folder. Mounting the file route
+  // ahead of the limiter would stop counting both.
   app.use(
     rateLimit({
       windowMs: getRateLimitWindowMs(),
@@ -308,9 +318,10 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     const now = Date.now();
     if (!isFreshHealthyCheck(healthCache, now)) {
       const esUp = await checkElasticsearchConnection();
-      // A ping proves the cluster answers, not that it takes writes: the block
-      // a nearly full disk puts on its indices leaves search working while
-      // every download misses it. A cluster that is down has no blocks to ask.
+      // A ping proves the cluster answers, not that it accepts writes. When
+      // its disk is nearly full, Elasticsearch puts a write block on its
+      // indices: search keeps working, but no new download gets indexed. A
+      // cluster that is down has no blocks to ask about.
       healthCache = { checkedAt: now, esUp, writes: esUp ? await checkElasticsearchWrites() : 'unknown' };
     }
     const { esUp, writes } = healthCache;
@@ -320,7 +331,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       // The library this answer was built at, so a client can tell a stale page
       // from a current one without reading the folder list
       revision: getLibraryRevision(),
-      // Still a 200: reads work, and a 503 would raise the outage banner
+      // Still a 200: reads work, and a 503 would make the client show its outage banner
       ...(writes === 'refused' ? { writes } : {}),
     };
     res.status(esUp ? 200 : 503).json(body);

@@ -56,7 +56,7 @@ describe('useServerHealth', () => {
     expect(result.current.elasticsearch).toBe('unknown');
   });
 
-  it('reports writes the cluster refuses while it still answers, until it takes them again', async () => {
+  it('reports that the cluster refuses writes while it still answers, until it accepts them again', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ status: 'ok', elasticsearch: 'ok', revision: 1, writes: 'refused' }));
 
     const { result } = renderHook(() => useServerHealth());
@@ -86,7 +86,7 @@ describe('useServerHealth', () => {
     expect(result.current.elasticsearch).toBe('unknown');
   });
 
-  it('claims no refusal once the probe cannot be read', async () => {
+  it('reports no write refusal once the health check answer cannot be read', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ status: 'ok', elasticsearch: 'ok', revision: 1, writes: 'refused' }));
     const { result } = renderHook(() => useServerHealth());
     await waitFor(() => expect(result.current.writesRefused).toBe(true));

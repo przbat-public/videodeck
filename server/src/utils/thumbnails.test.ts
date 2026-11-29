@@ -23,8 +23,9 @@ describe('findThumbnailFile', () => {
   });
 
   it('never takes the image of a sibling video whose stem looks like a size', () => {
-    // Restricted names keep a title's dot, so "Part 1.5" is a video of its own
-    // beside "Part 1", and its plain thumbnail reads like a numbered variant
+    // Names written under --restrict-filenames keep a title's dot, so
+    // "Part 1.5" is a video of its own beside "Part 1", and its plain
+    // thumbnail reads like a numbered variant
     const files = [
       '20200101_Part_1.info.json',
       '20200101_Part_1.mp4',

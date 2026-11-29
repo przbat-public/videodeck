@@ -12,8 +12,11 @@ Pre-commit and pre-merge checks for any change. Pair with
 - [ ] No new outbound network call without host or URL validation
 - [ ] A yt-dlp flag joins `ALLOWED_EXTRA_ARGS`
   (`server/src/services/folderConfig.ts`) only if it runs no command, reads
-  no file and fetches no code (never `--js-runtimes` or
-  `--remote-components`), with a test for the vector it could reopen
+  no file and fetches no code, and only with a test that tries the attack
+  the flag could let back in. Never `--js-runtimes`, which lets yt-dlp solve
+  YouTube's JavaScript challenges in a runtime other than the sandboxed
+  deno, or `--remote-components`, which downloads the solver code from npm
+  or GitHub
 
 ## Input and boundaries
 
@@ -44,9 +47,9 @@ Pre-commit and pre-merge checks for any change. Pair with
 - [ ] `pnpm audit` clean or every finding triaged (reachable? patched?
   held with a note?)
 - [ ] Lockfile diff reviewed; one package per upgrade
-- [ ] Dependency holds respected (`.github/dependabot.yml`, explained in
-  CONTRIBUTING.md: typescript and @types/node majors, jsdom minor and patch
-  releases)
+- [ ] Dependency holds respected: the updates `.github/dependabot.yml` tells
+  Dependabot to skip, explained in CONTRIBUTING.md (new major versions of
+  typescript and @types/node, every minor or patch release of jsdom)
 
 ## OWASP spot check
 

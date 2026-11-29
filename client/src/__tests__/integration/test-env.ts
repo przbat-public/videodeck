@@ -67,11 +67,12 @@ export async function startBackend(): Promise<DeepServerTestEnv> {
 
   const originalFetch = globalThis.fetch.bind(globalThis);
   /**
-   * A browser sends the page's Origin on every write and Node's fetch sends
-   * none, which the server would let through as curl. The origin is the
-   * server's own address, never jsdom's http://localhost:3000, which the dev
-   * client list would pass by itself: every write journey then rides on the
-   * rule that the UI's own address may write.
+   * A browser sends the page's Origin on every write, and Node's fetch sends
+   * none, which the server would let through the way it lets curl through. So
+   * the proxy adds one: the server's own address, never jsdom's
+   * http://localhost:3000, which the server trusts by itself as one of the
+   * development client origins. Every write journey then depends on the rule
+   * that a page served from the UI's own address may write.
    */
   const withPageOrigin = (init: RequestInit | undefined): RequestInit | undefined => {
     if (['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase())) {

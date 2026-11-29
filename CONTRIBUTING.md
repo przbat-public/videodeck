@@ -8,7 +8,7 @@ tool for searching, browsing and managing YouTube videos downloaded with
 
 Prerequisites:
 
-- Node.js 24, 24.22.3 or later (`.nvmrc` pins the line, Volta pins 24.22.3, the `engines` fields enforce the major) + corepack/pnpm 12.4.2 (`packageManager`)
+- Node.js 24.22.3 or a later Node 24 release (`.nvmrc` pins major version 24, the Volta version manager pins exactly 24.22.3, and the `engines` fields enforce major version 24) + corepack/pnpm 12.4.2 (`packageManager`)
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) in `PATH` (downloads; the
   **nightly** channel is recommended: YouTube breaks old releases regularly)
 - Elasticsearch. Use the Docker command in the
@@ -46,9 +46,31 @@ knip, lint:deps, humanizer:gate, typecheck, test:coverage, test:integration and
 the client e2e suite, in that order. Each step also has its own script
 (listed in `AGENTS.md`) for the inner loop.
 
-CI also runs a `pnpm audit` job (moderate and above), and a `CI ok` job
-that fails unless every other job passed, or was skipped because the change
-touched documentation only; releases follow `RELEASING.md`.
+CI also runs a `pnpm audit` job (advisories of moderate severity and
+above). One `CI ok` job collects the results of all the others: it fails
+unless every other job passed, or was skipped because the change touched
+documentation only. Releases follow `RELEASING.md`.
+
+How the pull request checks fit together (`.github/workflows/ci.yml`):
+
+```mermaid
+flowchart TD
+    pr["Pull request"]
+    changes["changes job (Detect changes)"]
+    docs["Lint and unit tests run,<br/>the other jobs are skipped"]
+    code["Every job runs: lint, format, audit,<br/>typecheck, unit tests, integration,<br/>coverage, build, Docker images,<br/>end-to-end tests"]
+    gate{"CI ok job"}
+    pass["CI ok passes"]
+    fail["CI ok fails, the pull request cannot merge"]
+
+    pr --> changes
+    changes -->|"documentation only"| docs
+    changes -->|"code changed"| code
+    docs --> gate
+    code --> gate
+    gate -->|"every job passed, or was skipped<br/>for a documentation-only change"| pass
+    gate -->|"a job failed, or was skipped<br/>although code changed"| fail
+```
 
 Commit hooks (husky + lint-staged) run `biome check --write` on the staged
 files automatically.

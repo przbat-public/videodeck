@@ -9,24 +9,34 @@ import { errnoCode, isRecord } from '../utils/objectUtils';
 import { extractVideoIdFromHead } from './folderIndex';
 
 /**
- * Metadata refreshes that cannot lose the archive.
+ * Metadata refreshes that cannot lose archived files.
  *
- * An `update` job and a comment repair ask yt-dlp for what YouTube serves
- * today, and yt-dlp's default file policy writes that over the archive: the
- * info.json is rewritten whole (comments turned off upstream, a refused comment
- * page, a blanked description all land as they are), and a subtitle or a
- * thumbnail is deleted before it is fetched again, so a 429 leaves it gone.
- * The library is the store of record, and a comment YouTube has deleted
- * cannot be fetched again.
+ * In this module "the archive" means the files a video already has in its
+ * channel folder (the live files), not archive.txt. An `update` job and a
+ * comment repair ask yt-dlp for what YouTube serves today, and yt-dlp's
+ * default file policy writes that over the archive. The info.json is
+ * rewritten whole, so comments turned off on YouTube, a refused comment page
+ * or a blanked description all end up in it as they are. A subtitle or a
+ * thumbnail is deleted before it is fetched again, so an HTTP 429 (Too Many
+ * Requests) answer leaves it gone. The library is the store of record, and a
+ * comment YouTube has deleted cannot be fetched again.
  *
- * So these jobs write into a hidden per-job directory instead, and this module
- * moves the result into place file by file, by rules that only ever add or
- * improve: the comment section is the union of the archived and the fresh one,
- * a field or a file the run did not bring stays as it was, a blank
- * description never replaces a real one, and a file that comes back byte for
- * byte the same is not touched (its mtime is what a summary without a digest
- * file checks).
+ * So these jobs have yt-dlp write into a hidden directory of their own, the
+ * staging directory (`.videodeck-staging/<jobId>/`), and this module moves
+ * the result into the channel folder file by file, by rules that only ever
+ * add or improve:
+ * - the comment section is the union of the archived and the fresh one;
+ * - a field or a file the run did not bring stays as it was;
+ * - a blank description never replaces a real one;
+ * - a file that comes back byte for byte the same is not touched, because a
+ *   summary saved without a digest file (`<stem>.summary.sha256`, see
+ *   summaryService.ts) is compared with its subtitle by modification time
+ *   (mtime).
+ *
  * A run that fails leaves the live files exactly as they were.
+ *
+ * docs/API.md (section Downloading from YouTube) draws the path of one staged
+ * run.
  */
 
 /** The hidden directory, inside each channel folder, that holds staged runs */
@@ -35,7 +45,7 @@ export const STAGING_DIR = '.videodeck-staging';
 /**
  * Above this size an info.json is kept as it is rather than merged. The merge
  * holds both parsed files at once; past a few hundred MB that is enough to
- * exhaust the heap, and a job restored after the crash would crash again.
+ * exhaust the heap, and a job restored after such a crash would crash again.
  */
 export const MAX_MERGE_INFO_BYTES = 128 * 1024 * 1024;
 
@@ -47,7 +57,7 @@ const THUMBNAIL_EXTENSIONS = ['webp', 'jpg', 'jpeg', 'png'];
 type InfoJson = Record<string, unknown>;
 
 export interface CommitReport {
-  /** Live file names the commit wrote */
+  /** Names of the files in the channel folder that the commit wrote */
   committed: string[];
   /** One line per thing the commit kept or dropped, for the job log */
   notes: string[];
@@ -59,10 +69,12 @@ export function stagingPathFor(jobId: string): string {
 }
 
 /**
- * Whether a job writes into staging. A download writes a stem that is not
- * there yet, and a sidecar repair keeps every file it finds
- * (`--no-overwrites`); the two jobs that rewrite an existing stem with what
- * YouTube returns today are the ones to stage.
+ * Whether a job writes into a staging directory. A download writes under a
+ * stem (the file name a video's files share, without the extension) that is
+ * not on disk yet, and a repair of missing sidecar files keeps every file it
+ * finds (`--no-overwrites`), so neither needs one. The two jobs that rewrite
+ * an existing stem with what YouTube returns today are staged: an update,
+ * and a repair that refreshes the comments.
  */
 export function usesStaging(job: { type: JobType; writeComments?: boolean | undefined }): boolean {
   return job.type === 'update' || (job.type === 'repair' && job.writeComments === true);
@@ -164,7 +176,7 @@ interface StagedFiles {
   description?: string;
   subtitles: string[];
   thumbnails: string[];
-  /** Committed only where the archive has none: a live chat replay */
+  /** Moved in only when the channel folder has no such file yet: a live chat replay */
   fillOnly: string[];
   /** Partial files (.part, .ytdl, .tmp) and anything the allowlist does not know */
   dropped: string[];
@@ -216,12 +228,14 @@ async function exists(file: string): Promise<boolean> {
 }
 
 /**
- * Move a staged file over its live twin unless the two are byte for byte the
- * same. The moved file gets the commit time as its mtime: yt-dlp wrote it
- * earlier, and a summary made from the old subtitle while the job waited for
- * its turn must not read as newer than the subtitle it now describes.
- * That guards a summary saved before digest files existed; one with a digest
- * file compares the words instead (summaryService.ts, readCachedSummary).
+ * Move a staged file over the file of the same name in the channel folder,
+ * unless the two are byte for byte the same. The moved file gets the commit
+ * time as its mtime. yt-dlp wrote it earlier, and a summary made from the old
+ * subtitle while the job waited for its turn must not look newer than the
+ * subtitle that now replaces the one it was made from. That protects a
+ * summary saved before digest files existed; a summary with a digest file
+ * compares the subtitle's words instead (readCachedSummary in
+ * summaryService.ts).
  */
 async function replaceIfChanged(stagingDir: string, folderPath: string, name: string): Promise<boolean> {
   const from = path.join(stagingDir, name);
@@ -282,9 +296,10 @@ async function headId(file: string): Promise<string | undefined> {
 
 /**
  * Read the archived info.json. Only a missing file counts as absent: a read
- * that fails for any other reason (EIO on a failing drive, a file past V8's
- * string limit, a permission) keeps the archive as it is, because treating it
- * as absent would replace every archived comment with today's.
+ * that fails for any other reason (an EIO input/output error on a failing
+ * drive, a file larger than the longest string Node can hold, a permission
+ * error) keeps the archive as it is, because treating it as absent would
+ * replace every archived comment with today's.
  */
 async function readLiveInfo(file: string, maxBytes: number): Promise<LiveInfo> {
   let size: number;
@@ -347,11 +362,12 @@ function infoId(info: LiveInfo | FreshInfo): string | undefined {
 }
 
 /**
- * Refuse a commit whose files describe another video. Before the id joined
- * the file name, two videos of one day whose titles sanitized alike shared one
- * restricted name, so the info.json under such an older stem can belong to the
- * other one; merging the two would write a video that never existed, and the
- * union of comments could never undo it.
+ * Refuse a commit whose files describe another video. Before download names
+ * ended in the video id, two videos uploaded on the same day whose titles
+ * became identical after --restrict-filenames shared one file name. So the
+ * info.json under such an older stem can belong to the other video. Merging
+ * the two would write a video that never existed, and the union of comments
+ * could never undo it.
  */
 function assertSameVideo(videoId: string, live: LiveInfo, fresh: FreshInfo): void {
   for (const id of [infoId(live), infoId(fresh)]) {
@@ -362,9 +378,10 @@ function assertSameVideo(videoId: string, live: LiveInfo, fresh: FreshInfo): voi
 }
 
 /**
- * Languages whose archived subtitle this app kept without knowing its source,
- * recorded in an info.json it took as it was. A later refresh treats them as
- * human tracks: never replaced by machine captions.
+ * Languages whose archived subtitle this app kept without knowing whether a
+ * person wrote it or YouTube generated it. They are recorded in a fresh
+ * info.json that was put in place without a merge (takeFresh). A later
+ * refresh treats them as human tracks, which machine captions never replace.
  */
 const KEPT_SUBTITLES_KEY = '_videodeck_kept_subtitles';
 
@@ -403,8 +420,9 @@ function stagedHumanTrack(lang: string, fresh: FreshInfo, requestsHuman: boolean
 /**
  * Whether a staged subtitle may replace the archived one. Anything may
  * replace machine captions; an archived human track is replaced only by a
- * human track. Once the human track is gone upstream yt-dlp writes the
- * automatic one under the same name, which is the replacement this refuses.
+ * human track. Once YouTube no longer lists the human track, yt-dlp writes
+ * the automatic captions under the same file name, and that is the
+ * replacement this refuses.
  * An archived subtitle whose source cannot be told stays as well.
  */
 function subtitleVerdict(lang: string, target: CommitTarget): 'replace' | 'keep-human' | 'keep-unknown' {
@@ -466,8 +484,9 @@ async function commitDescription(target: CommitTarget, name: string | undefined,
 
 /**
  * An archived thumbnail stays. A refresh cannot tell a better image from a
- * fallback: after a 429 on the best candidates yt-dlp writes a worse one
- * under the same name, and a cut transfer leaves a truncated file. Only a
+ * fallback: after an HTTP 429 (Too Many Requests) on the best candidates
+ * yt-dlp writes a worse one under the same name, and a cut transfer leaves a
+ * truncated file. Only a
  * video that has none gets the staged one. The file route counts on this
  * too: it lets browsers keep a thumbnail for a year without asking again
  * (routes/videos/files.ts), so new bytes under an old name would never
@@ -492,9 +511,9 @@ async function commitFillOnly(target: CommitTarget, names: string[], report: Com
 }
 
 /**
- * Put the staged info.json in place as it is: there is no archive to merge
- * it with. The subtitles this commit kept without knowing their source are
- * recorded in it, so the next refresh keeps them as well.
+ * Put the staged info.json in place as it is: there is no usable archived
+ * info.json to merge it with. The subtitles this commit kept without knowing
+ * their source are recorded in it, so the next refresh keeps them as well.
  */
 async function takeFresh(target: CommitTarget, name: string, report: CommitReport): Promise<void> {
   const livePath = path.join(target.folderPath, name);
@@ -510,14 +529,17 @@ async function takeFresh(target: CommitTarget, name: string, report: CommitRepor
   report.committed.push(name);
 }
 
-/** Last, the way yt-dlp writes it: the post-job refresh keys on this file */
+/**
+ * Committed last, as yt-dlp writes it: the folder index refresh after the
+ * job finds a changed video by this file's mtime
+ */
 async function commitInfo(target: CommitTarget, name: string | undefined, report: CommitReport) {
   const { live, fresh } = target;
   if (name === undefined || fresh.kind === 'none') {
     return;
   }
   if (fresh.kind === 'kept') {
-    // The size cap protects a merge; with no archive there is nothing to merge
+    // The size cap protects a merge; with no archived info.json there is nothing to merge
     if (live.kind === 'absent' && fresh.oversized) {
       await takeFresh(target, name, report);
       return;
@@ -574,7 +596,7 @@ async function applyStaged(target: CommitTarget, staged: StagedFiles): Promise<C
   await commitFillOnly(target, staged.fillOnly, report);
   await commitInfo(target, staged.info, report);
   if (staged.dropped.length > 0) {
-    report.notes.push(`dropped ${staged.dropped.join(', ')}: not a finished sidecar`);
+    report.notes.push(`dropped ${staged.dropped.join(', ')}: unfinished, or not a file type the refresh keeps`);
   }
   return report;
 }
@@ -593,9 +615,10 @@ async function readStagedNames(stagingDir: string): Promise<string[] | null> {
 }
 
 /**
- * Whether the staging parent is a real directory, or not there at all. A
- * symlink in its place would point every read, rename and removal of a staged
- * run at wherever the link leads.
+ * Whether `.videodeck-staging`, the parent of every job's staging directory,
+ * is a real directory, or not there at all. A symlink in its place would
+ * point every read, rename and removal of a staged run at wherever the link
+ * leads.
  */
 async function stagingParentIsSafe(folderPath: string): Promise<boolean> {
   try {
@@ -656,9 +679,9 @@ export interface CommitOptions {
 }
 
 /**
- * One commit at a time, across every folder: parsing and serializing an
- * info.json of a comment-heavy video blocks the event loop and holds the
- * heap, and the hook chains that call this run per folder.
+ * One commit at a time, across every folder. Parsing and serializing the
+ * info.json of a comment-heavy video blocks the event loop and takes a lot of
+ * heap, and the post-job hooks that call this are only serialized per folder.
  */
 let commitChain: Promise<unknown> = Promise.resolve();
 
@@ -674,10 +697,11 @@ export function commitStagedRefresh(options: CommitOptions): Promise<CommitRepor
 }
 
 /**
- * Whether yt-dlp cut the comment extraction short in a staged run. Under -i a
- * refused comment page ends the run with exit 1, yet the info.json is written
- * with the comments that did arrive, and without `comment_count` (yt-dlp sets
- * it only for a complete extraction). Merged by id, such a list loses nothing.
+ * Whether yt-dlp cut the comment extraction short in a staged run. With `-i`
+ * (--ignore-errors), a refused comment page ends the run with exit 1, yet the
+ * info.json is written with the comments that did arrive, and without
+ * `comment_count` (yt-dlp sets it only for a complete extraction). Merged by
+ * comment id, such a list loses nothing.
  */
 export async function stagedCommentsInterrupted(folderPath: string, jobId: string, stem: string): Promise<boolean> {
   const file = path.join(folderPath, stagingPathFor(jobId), `${stem}.info.json`);
@@ -695,7 +719,8 @@ export async function stagedCommentsInterrupted(folderPath: string, jobId: strin
 /**
  * Remove a job's staging directory, and with it the leftovers of jobs this
  * process no longer runs (a staged run interrupted by a crash, on a drive that
- * was away at boot). The parent stays: another job may be about to write into it.
+ * was not mounted at boot). The `.videodeck-staging` parent stays: another job
+ * may be about to write into it.
  */
 export async function removeStaging(
   folderPath: string,
@@ -722,7 +747,7 @@ export async function removeStaging(
 }
 
 /**
- * Boot, before any job runs: every staged run left over belongs to a dead
+ * Runs at boot, before any job: every staged run left over belongs to a dead
  * process. Best effort: a leftover the server cannot remove (a drive the
  * kernel remounted read-only, a directory another user owns) is logged and
  * left, and the server still boots. A symlink in its place is removed as a

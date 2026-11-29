@@ -3,7 +3,8 @@
  * test that installed it (mockReset in vitest.config.mts). Vitest's default,
  * clearMocks, empties the call log but keeps both the implementation and the
  * queued once-answers, so a stub set in one test answered the next one, and
- * the shuffled nightly decided which tests passed.
+ * the nightly workflow, which shuffles the test order, decided which tests
+ * passed.
  *
  * The two tests run in declaration order whatever the shuffle setting: the
  * second one observes what the first one left behind. Run on its own, the

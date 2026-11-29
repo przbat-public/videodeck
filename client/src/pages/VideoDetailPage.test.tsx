@@ -179,7 +179,7 @@ describe('VideoDetailPage', () => {
 
   it('plays a video without a thumbnail, with no poster', async () => {
     // The details of such a video carry no thumbnailPath, which the page's
-    // response schema refused: the viewer got the error screen instead
+    // response schema used to refuse, so the viewer got the error screen instead
     const { thumbnailPath: _thumbnailPath, ...withoutThumbnail } = details;
     installFetch({ details: () => json({ details: withoutThumbnail }) });
     renderPage();
@@ -259,7 +259,7 @@ describe('VideoDetailPage', () => {
     expect(screen.queryByText(/polubień/)).toBeNull();
   });
 
-  it('generates the summary on a click, not on the view', async () => {
+  it('generates the summary on a click, not when the page opens', async () => {
     const fetchMock = installFetch({
       details: () => json({ details: { ...details, subtitlePath: 'hedgehogs.vtt' } }),
     });

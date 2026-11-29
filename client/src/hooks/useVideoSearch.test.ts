@@ -89,7 +89,7 @@ describe('useVideoSearch', () => {
       ['the defaults', state(), '/api/videos/search?offset=0&limit=100'],
       ['a query', state({ query: 'drone', sort: 'relevance' }), '/api/videos/search?q=drone&offset=0&limit=100'],
       [
-        'a query sorted newest first, a choice next to a phrase',
+        'a query sorted newest first, which a phrase does not default to',
         state({ query: 'drone', sort: 'date-desc' }),
         '/api/videos/search?q=drone&sort=date-desc&offset=0&limit=100',
       ],

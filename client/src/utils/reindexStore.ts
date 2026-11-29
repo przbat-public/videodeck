@@ -159,7 +159,8 @@ export function formatReindexResult(status: ReindexStatus): string {
     skipped: status.skipped,
   });
   const rejected = status.rejected > 0 ? `, ${i18n.t('reindex.rejected', { count: status.rejected })}` : '';
-  // The count, not the messages: the server keeps only the first 20 of those
+  // `folderErrors` counts every failed folder; `errors` holds only the first
+  // 20 messages the server keeps, so its length can fall short
   const errors = status.folderErrors > 0 ? `, ${i18n.t('reindex.folderError', { count: status.folderErrors })}` : '';
   return `${base}${rejected}${errors}`;
 }

@@ -58,8 +58,10 @@ describe('search cancellation when the client disconnects', () => {
       hold.release();
     }
 
-    // A search nobody waits for is no outage: the next one is served, not
-    // refused by the fail-fast window an unreachable cluster arms
+    // A search nobody waits for is not an outage: the next search is served.
+    // After a request finds the cluster unreachable, the server refuses reads
+    // at once for 5 s (FAIL_FAST_WINDOW_MS), and an abandoned search must not
+    // start that
     const next = await env.agent.get('/api/videos/search?q=film').expect(200);
     expect(next.body.videos.map((video: { title: string }) => video.title)).toEqual(['Film do porzucenia']);
   });

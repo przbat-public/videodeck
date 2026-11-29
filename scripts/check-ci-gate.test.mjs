@@ -6,19 +6,22 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The ruleset on `main` requires checks by name, and GitHub counts a skipped
-// job as a pass. Two holes follow from that. A job added to ci.yml gates
-// nothing until someone also edits the ruleset (the Docker and production
-// bundle jobs never made it in). And when the `changes` job fails, every job
-// that needs it is skipped, so a pull request whose pipeline never ran can
-// still merge. One `ci-ok` job closes both: it runs whatever happened, needs
-// every other job, and fails unless each of them passed, or was skipped
-// because the change touched documentation only. In the ruleset, `CI ok`
-// then stands for every ci.yml job; dependency-review and CodeQL live in
-// other workflows, which `needs` cannot reach, so they stay required by name.
+// job as a pass. Two holes follow from that. A job added to ci.yml blocks no
+// merge until someone also adds its name to the ruleset (the Docker and
+// production bundle jobs were never added). And when the `changes` job
+// fails, every job that needs it is skipped, so a pull request can still
+// merge after only `lint` and the unit tests ran. One `ci-ok` job closes
+// both: it runs
+// whatever happened, needs every other job, and fails unless each of them
+// passed, or was skipped because the change touched documentation only.
+// Requiring `CI ok` in the ruleset then covers every ci.yml job;
+// dependency-review and CodeQL live in other workflows, which `needs` cannot
+// point at, so the ruleset still requires them by name.
 //
-// Parsed by indentation, like the compose check: the file is ours. The step's
-// own script is then run against fixture results, so the verdict is tested,
-// not just its spelling.
+// ci.yml is parsed by indentation, like the compose file in
+// check-compose.test.mjs: this repo writes the file, so its layout is known.
+// The script of the ci-ok step is then run against fixture job results, so
+// its pass or fail decision is tested, not only its wording.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CI = readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
 
@@ -127,7 +130,7 @@ test('ci-ok tells a documentation-only skip from a skip it must not accept', () 
   assert.match(
     ciOkBody(),
     /^ {10}DOCS_ONLY: \$\{\{ needs\.changes\.outputs\.code == 'false' \}\}\s*$/m,
-    "ci-ok must take DOCS_ONLY from the `changes` verdict (needs.changes.outputs.code == 'false')",
+    "ci-ok must take DOCS_ONLY from the output of the `changes` job (needs.changes.outputs.code == 'false')",
   );
 });
 

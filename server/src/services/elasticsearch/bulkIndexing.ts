@@ -11,14 +11,16 @@ export type VideoDocument = Omit<VideoListItem, 'comments'> & {
 
 /**
  * Most characters of comment text one document stores. A video with hundreds
- * of thousands of comments made a document past the 100 MB a cluster accepts
- * per request, so even a batch of one failed with a 413, and with it the
- * folder's whole reindex. At three UTF-8 bytes per character, a batch just
+ * of thousands of comments made a document larger than the 100 MB an
+ * Elasticsearch cluster accepts per request, so even a batch of one document
+ * failed with HTTP 413 (Payload Too Large), and the folder's whole reindex
+ * failed with it. At three UTF-8 bytes per character, a batch just
  * under REINDEX_BATCH_BYTES plus one document with its comments and its
  * transcript at their caps stays under that limit. The three bytes hold for
- * text without C0 control characters or lone surrogates, which JSON writes as
- * six-byte `\uXXXX` escapes. The title and the description have no cap, and
- * YouTube keeps both short.
+ * text without C0 control characters (U+0000 to U+001F) or lone surrogates
+ * (half of a UTF-16 surrogate pair), which JSON writes as six-byte `\uXXXX`
+ * escapes. The title and the description have no cap, and YouTube keeps
+ * both short.
  */
 export const MAX_COMMENTS_CHARS = 10_000_000;
 
@@ -54,8 +56,9 @@ export function toDocument(video: VideoListItem): VideoDocument {
   // yt-dlp writes counts as numbers, but a hand-edited info.json can carry
   // strings: one such document used to fail the whole bulk (a mapping
   // conflict with the numeric field) and sink the entire folder's reindex.
-  // No clamp: a count past what the field holds (long for views, integer for
-  // likes) is the cluster's to refuse, one skipped item.
+  // No clamping: a count larger than its field type holds (long for views,
+  // integer for likes) is left for Elasticsearch to refuse, which skips that
+  // one document.
   const viewCount = coerceInteger(document.viewCount);
   if (viewCount !== undefined) {
     document.viewCount = viewCount;
@@ -166,9 +169,9 @@ export async function bulkIndexVideos(
  * document no longer sinks the whole folder's reindex. Only when EVERY
  * document fails (e.g. a real mapping conflict) does this throw — promoting
  * an empty index over a good one would silently empty the search results.
- * The failed items are counted, not their ids: two stems of one video send
- * the same id twice, and a batch whose every item failed read as partly
- * written when those ids were folded into one.
+ * The failed items are counted, not their ids. Two stems (file names) of one
+ * video send the same id twice, and when those ids were folded into one, a
+ * batch in which every item failed looked partly written.
  */
 export async function bulkIndexDocuments(
   indexName: string,

@@ -5,7 +5,7 @@ export interface AppMenuCheckboxSpec {
   onCheckedChange: (checked: boolean) => void;
 }
 
-/** The dialog an item asks in before it runs, in the item's own words */
+/** The confirmation dialog an item shows before it runs, worded by the item itself */
 export interface AppMenuConfirmSpec {
   title: string;
   message: string;
@@ -20,7 +20,7 @@ export interface AppMenuItemSpec {
   active?: boolean;
   title?: string;
   checkbox?: AppMenuCheckboxSpec;
-  /** Asks in a dialog before onSelect runs, for an action that cannot be taken back */
+  /** Asks for confirmation in a dialog before onSelect runs, for an action that cannot be undone */
   confirm?: AppMenuConfirmSpec;
 }
 

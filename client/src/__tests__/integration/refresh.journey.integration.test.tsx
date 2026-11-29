@@ -7,14 +7,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { startBackend, stopBackend } from './test-env';
 
 /**
- * Journey D: refreshing the metadata of a video already in the archive. An
- * update ("Update", "Update stale") and a comment repair ("Refresh comments")
- * ask yt-dlp for what YouTube serves today, which can be less than what the
- * archive holds: comments turned off since the download, a refused comment
- * page, a subtitle YouTube throttles. Those runs write into a hidden staging
- * directory, and the server merges the result into the archive by rules that
- * only add: these journeys hold the server to them over the real backend and
- * the fake yt-dlp, which follows the live binary's file policy.
+ * Refresh journey: refreshing the metadata of a video already downloaded.
+ * An update ("Update", "Update stale") and a comment repair ("Refresh
+ * comments") ask yt-dlp for what YouTube serves today, which can be less than
+ * what the archived files hold: comments turned off since the download, a
+ * refused comment page, a subtitle YouTube throttles. Those runs write into a
+ * hidden staging directory (`.videodeck-staging/<jobId>/` in the channel
+ * folder), and the server then merges the result into the archived files by
+ * rules that only add.
+ * These journeys hold the server to those rules over the real backend and the
+ * fake yt-dlp, which rewrites, keeps and deletes files the way the real yt-dlp
+ * binary does.
  */
 
 let env: DeepServerTestEnv;
@@ -43,7 +46,7 @@ interface QueueBody {
   jobs: { status: string; error?: string }[];
 }
 
-/** The folder's queue once no job is queued or running; the API is the signal */
+/** The folder's queue once the queue API reports no job queued or running */
 async function settledQueue(folderPath: string): Promise<QueueBody> {
   let settled: QueueBody = { jobs: [] };
   await waitFor(
@@ -98,8 +101,8 @@ async function stagedLeftovers(folderPath: string): Promise<string[]> {
   return existsSync(staging) ? readdir(staging) : [];
 }
 
-describe('refresh journey — metadata of a video already in the archive', () => {
-  it('keeps the archived comments when an update finds them turned off upstream', async () => {
+describe('refresh journey: the metadata of a video already downloaded', () => {
+  it('keeps the archived comments when an update finds them turned off on YouTube', async () => {
     const folderPath = await seed('channel-comments-off');
     process.env.FAKE_YTDLP_COMMENTS = 'disabled';
 
@@ -107,7 +110,7 @@ describe('refresh journey — metadata of a video already in the archive', () =>
 
     expect(queue.jobs.map((job) => job.status)).toEqual(['done']);
     expect(await commentIds(folderPath)).toEqual([ARCHIVED_COMMENT]);
-    // The rest of the refresh landed: the title is today's
+    // The rest of the update was merged: the title is the one YouTube serves today
     const info = JSON.parse(await readFile(`${folderPath}/${STEM}.info.json`, 'utf-8')) as { title: string };
     expect(info.title).toBe(`Fake video ${VIDEO_ID}`);
     expect(await stagedLeftovers(folderPath)).toEqual([]);
@@ -137,12 +140,13 @@ describe('refresh journey — metadata of a video already in the archive', () =>
     expect(existsSync(`${folderPath}/${STEM}.pl.vtt`)).toBe(true);
   });
 
-  it('leaves the archive byte for byte as it was when the run fails', async () => {
+  it('leaves the archived files byte for byte as they were when the run fails', async () => {
     const folderPath = await seed('channel-run-fails');
     const archived = await Promise.all(
       [`${STEM}.info.json`, `${STEM}.en.vtt`, `${STEM}.webp`].map((name) => readFile(`${folderPath}/${name}`, 'utf-8')),
     );
-    // The fake writes every file into staging, then fails for good
+    // The fake yt-dlp writes every file into the staging directory, then prints
+    // a permanent failure, which the queue does not retry
     process.env.FAKE_YTDLP_FAIL_AFTER_WRITE = '1';
 
     const queue = await update(folderPath);

@@ -1,8 +1,8 @@
 name: OSV Scanner
 
-# Both reusable workflows are pinned to a release commit, named in the comment
-# after each `uses:`: a retagged `@v2` would otherwise change the scan without
-# any diff to review.
+# Both reusable workflows are pinned to the commit of a release, and the
+# comment after each `uses:` names that release. A reference to the `@v2` tag
+# would change the scan whenever the tag moved, with no diff to review.
 
 on:
   push:

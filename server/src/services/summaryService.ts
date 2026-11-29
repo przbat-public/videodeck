@@ -18,16 +18,19 @@ import {
 
 /**
  * AI summaries of video subtitles: GET /api/videos/:identifier/summary reads
- * them, POST makes them.
+ * them, and a POST to the same path makes them.
  *
- * The pure helpers (VTT cleaning, token budgeting) are exported for tests.
- * `readCachedSummary` is the GET's whole job: the current `.summary.txt` or
- * nothing, without a provider call or a write. `generateSummary` is the
- * POST's: it starts from that read, and only when nothing current is stored
- * extracts the subtitles' text and asks the configured provider (OpenAI or
- * DeepSeek) for a Polish summary, walking the model list on 429s. The result
- * is cached on disk, so a video is paid for once, and a second POST for a
- * video whose call is running shares it.
+ * The pure helpers, which clean WebVTT subtitle files (.vtt) and fit the text
+ * to a model's token budget, are exported for tests. `readCachedSummary` does
+ * all of the GET's work: it returns the current `.summary.txt` or nothing,
+ * without calling an AI provider and without writing anything.
+ * `generateSummary` does the POST's work. It starts from that same read, and
+ * only when no current summary is stored does it extract the subtitles' text
+ * and ask the configured provider (OpenAI or DeepSeek) for a Polish summary,
+ * moving on to the next model in the list when one answers HTTP 429 (Too
+ * Many Requests). The result is cached on disk, so each video is paid for
+ * once, and a second POST for a video whose provider call is running shares
+ * that call.
  */
 
 /** At most this many provider calls run at once, whatever the request load */
@@ -88,11 +91,12 @@ function stripInlineTimingTags(line: string): string {
  * Built against real yt-dlp output, which carries a `Kind:`/`Language:`
  * header block and inline timing tags like `<00:00:03.360>`.
  *
- * YouTube's automatic captions roll: a cue shows the line before it above the
- * one being typed, and a 10 ms cue then holds the finished line alone, so each
- * line said appears up to three times in a row. A line equal to the one kept
- * last is dropped, which leaves the spoken text once, while a line said again
- * after another one stays. The index and the summaries read this same text.
+ * YouTube's automatic captions roll up: each cue (a timed block of caption
+ * text) shows the previous line above the one being typed, and a 10 ms cue
+ * then shows the finished line alone, so each spoken line appears up to three
+ * times in a row. A line equal to the last line kept is dropped, which leaves
+ * the spoken text once, while a line said again after a different one stays.
+ * The search index and the summaries read this same text.
  */
 export function extractTextFromVttSubtitles(vttContent: string): string {
   const lines = vttContent.split('\n');
@@ -114,7 +118,8 @@ export function extractTextFromVttSubtitles(vttContent: string): string {
     }
 
     // Actual subtitle text, its whitespace collapsed first: the timing tags
-    // leave runs of spaces, and a rolled-over copy of a line must compare equal
+    // leave runs of spaces, and a rolled-up copy of a line must compare equal
+    // to the line itself
     const text = stripInlineTimingTags(line).replace(/\s+/g, ' ').trim();
     if (text.length > 0 && text !== textLines.at(-1)) {
       textLines.push(text);
@@ -126,10 +131,12 @@ export function extractTextFromVttSubtitles(vttContent: string): string {
 }
 
 /**
- * What a stored summary keeps of the text it was made from: the sha256, in
- * hex, of the whole extractTextFromVttSubtitles output, before a model's
- * input budget cuts it. Cue times and rolled-over caption lines leave it as
- * it was. A change to the extractor moves every digest, so a test pins one.
+ * The digest a stored summary keeps of the text it was made from, written to
+ * the digest file `<stem>.summary.sha256`: the SHA-256 hash, in hex, of the
+ * whole extractTextFromVttSubtitles output, before a model's input budget
+ * cuts it. Changed cue times and rolled-up caption lines do not change it. A
+ * change to the text extractor changes every digest, so a test pins one
+ * known value.
  */
 export function summaryInputDigest(subtitleText: string): string {
   return createHash('sha256').update(subtitleText, 'utf8').digest('hex');
@@ -198,7 +205,11 @@ export interface GeneratedSummary {
   truncated: boolean;
 }
 
-/** Running summary passes by summary file path (the cache read, then a provider call when needed): concurrent POSTs share one */
+/**
+ * The summary runs in progress, by summary file path. Each run is the cache
+ * read, then a provider call when needed; concurrent POSTs for one video
+ * share a run.
+ */
 const inFlight = new Map<string, Promise<GeneratedSummary>>();
 
 /** Tests reset the map between cases (nothing to do when a promise settled) */
@@ -249,19 +260,24 @@ export function activeGenerationCount(): number {
 
 /**
  * The stored summary of a video while it is current, else null. A page view
- * reads through this alone, so it never calls a provider, needs no key and
- * writes nothing. A stem that is not one path segment is null before any
- * file is touched, as in generateSummary. A missing or empty summary is
- * null, and so is any read that fails, a subtitle that cannot be resolved or
- * a name outside the folder included. Current means the subtitle still holds
- * the words the summary was made from: the digest stored beside it equals
- * summaryInputDigest of the subtitle's text now, whatever the file times
- * say, because re-timed cues or a copy that resets the times keep the words.
- * A summary cached before the digest file existed has none, and it counts
- * while its file is at least as new as the subtitle.
+ * reads summaries only through this function, so it never calls an AI
+ * provider, needs no API key and writes nothing.
+ *
+ * It returns null, before touching any file, for a stem that is not a single
+ * path segment, which generateSummary refuses too. It also returns null for
+ * a missing or empty summary and for any read that fails, including a
+ * subtitle that cannot be resolved or a name outside the folder.
+ *
+ * Current means the subtitle still holds the words the summary was made
+ * from: the digest file stored beside the summary (`<stem>.summary.sha256`)
+ * equals summaryInputDigest of the subtitle's text now. The file times do
+ * not matter then, because re-timed cues, or a copy that resets the times,
+ * keep the same words. A summary cached before digest files existed has
+ * none, and it counts as current while its file is at least as new as the
+ * subtitle.
  */
 export async function readCachedSummary(input: GenerateSummaryInput): Promise<GeneratedSummary | null> {
-  // generateSummary's guard, kept for the GET: every name below is <stem>.summary.*
+  // The same stem check as in generateSummary, kept for the GET: every file name below is <stem>.summary.*
   if (!isSafeVideoStem(input.baseName)) {
     return null;
   }
@@ -313,21 +329,25 @@ async function readStoredDigest(folderPath: string, digestName: string): Promise
   }
 }
 
-/** Whether a POST could make a summary now: a provider is configured. Read on every call, like the keys */
+/**
+ * Whether a POST could make a summary now, that is, whether an AI provider is
+ * configured. Checked on every call, as the API keys are read on every call.
+ */
 export function canGenerateSummary(): boolean {
   return resolveSummaryProvider().status === 'ready';
 }
 
 /**
- * The POST's summary: the current stored one (readCachedSummary), or a new
- * one generated and cached. Throws on anything unrecoverable: a
- * SummaryUnavailableError (no provider) becomes the route's 503, anything
- * else the error handler's 500.
+ * The summary a POST answers with: the current stored one
+ * (readCachedSummary), or a new one generated and cached. Throws on anything
+ * unrecoverable: a SummaryUnavailableError (no provider configured) becomes
+ * the route's 503, anything else a 500.
  *
- * Requests for the same video share one pass, the cache read included: a
- * POST that arrives while another one reads or waits for the provider awaits
- * the same promise instead of paying for a duplicate. The pass is dropped
- * only after its writes, so a later POST reads what they stored.
+ * Requests for the same video share one run, the cache read included: a
+ * POST that arrives while another one reads the cache or waits for the
+ * provider awaits the same promise instead of paying for a duplicate. The run
+ * leaves the shared map only after its writes, so a later POST reads what
+ * they stored.
  */
 export async function generateSummary(input: GenerateSummaryInput): Promise<GeneratedSummary> {
   const { folderPath, baseName } = input;
@@ -341,13 +361,13 @@ export async function generateSummary(input: GenerateSummaryInput): Promise<Gene
 
   const pending = inFlight.get(summaryFilePath);
   if (pending) {
-    logger.info(`Summary for ${baseName}: joining the summary request already running for it`);
+    logger.info(`Summary for ${baseName}: waiting for the summary request already running for it`);
     return pending;
   }
 
-  // A summary on disk wins: it was paid for once already. The read runs inside
-  // the entry, so a POST that arrives during it joins instead of reading the
-  // old files while this pass writes the new ones
+  // A summary on disk wins: it was paid for once already. The cache read runs
+  // inside the shared run, so a POST that arrives during it waits for this
+  // run instead of reading the old files while this run writes the new ones
   const generation = (async () => (await readCachedSummary(input)) ?? generateUncached(input))().finally(() => {
     inFlight.delete(summaryFilePath);
   });
@@ -372,7 +392,11 @@ async function readTruncatedMarker(folderPath: string, markerName: string): Prom
   }
 }
 
-/** The marker of a summary cut to the input budget; a missing one needs no removal */
+/**
+ * Write or remove `<stem>.summary.truncated`, the marker of a summary whose
+ * input was cut to the model's input budget; removing a missing marker is no
+ * error
+ */
 async function writeTruncatedMarker(folderPath: string, markerName: string, truncated: boolean): Promise<void> {
   if (truncated) {
     await writeTextFileAtomic(folderPath, markerName, '1');
@@ -448,10 +472,11 @@ async function generateUncached(input: GenerateSummaryInput): Promise<GeneratedS
 
     // Save summary to disk for future use (atomic: a crash must not leave a
     // half-written file the next read would accept as the final summary).
-    // The digest of the text the prompt was made from goes first and comes
-    // back last, after the summary and its marker: a crash in between leaves
-    // the summary without one, judged by its file time, never beside the
-    // digest of other words. A failed step skips the rest, the digest too.
+    // The digest file (the hash of the text the prompt was made from) is
+    // removed first and written again last, after the summary and its marker.
+    // A crash in between leaves the summary without a digest, so it is judged
+    // by its file time, and never next to the digest of different words. A
+    // failed step skips the rest, the digest included.
     try {
       const names = summaryFileNames(baseName);
       await removeContainedFile(folderPath, names.digest);
@@ -472,7 +497,7 @@ async function generateUncached(input: GenerateSummaryInput): Promise<GeneratedS
 /** Result of the fallback chain: the completion plus whether the input was cut */
 interface FallbackResult {
   completion: OpenAI.Chat.Completions.ChatCompletion;
-  /** The profile entry that was asked and answered: the metrics carry its name and its prices */
+  /** The model profile that was asked and answered: the metrics use its name and its prices */
   model: SummaryModelProfile;
   truncated: boolean;
 }
@@ -569,9 +594,11 @@ async function completeWithFallback(
 }
 
 /**
- * Seconds slept on a 429 (bounded); honors the Retry-After header when numeric.
- * The SDK attaches the fetch Response's Headers object to its errors, so the
- * value is read with get(): a property lookup on it finds nothing.
+ * Seconds slept on an HTTP 429 (Too Many Requests), bounded; honors the
+ * Retry-After header when numeric.
+ * The OpenAI client library attaches the fetch Response's Headers object to
+ * its errors, so the value is read with get(): a property lookup on it finds
+ * nothing.
  */
 async function waitForRetryAfter(error: unknown): Promise<number> {
   const headers = (error as { headers?: unknown }).headers;
@@ -584,12 +611,12 @@ async function waitForRetryAfter(error: unknown): Promise<number> {
 
 /**
  * Record token usage and the approximate cost of a summary response. The
- * series carry the configured name of the profile that was asked and answered,
- * priced at its rates: a response names the dated snapshot that served it
- * (gpt-4o-2024-08-06 for gpt-4o), which no profile lists, so keying on that
- * name priced every answer at 0 and split one model into a series per
- * snapshot. The log line keeps the answered name, the one to quote to the
- * provider.
+ * metric series are labelled with the configured name of the model profile
+ * that was asked and answered, and priced at its rates. A response names the
+ * dated snapshot that served it (gpt-4o-2024-08-06 for gpt-4o), which no
+ * profile lists, so labelling by that name priced every answer at 0 and split
+ * one model into one series per snapshot. The log line keeps the name from
+ * the response, which is the one to quote to the provider.
  */
 function recordUsage(
   provider: SummaryProviderId,

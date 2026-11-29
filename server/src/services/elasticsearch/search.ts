@@ -44,15 +44,16 @@ function getIndexPattern(folderPaths: string[] = getVideosFolderPaths()): string
 }
 
 /**
- * Run one search over the given aliases, through _msearch.
+ * Run one search over the given aliases, through _msearch (the Multi Search
+ * API).
  *
  * A read names the alias of every folder it covers, and in a _search URL that
- * list costs 26 bytes a folder: from 156 folders on, the request line passed
- * the 4 KB Elasticsearch accepts (`http.max_initial_line_length`, a static
- * setting) and every read answered 500. An _msearch header carries the list in
- * the request body, so the line stays `POST /_msearch` whatever the folder
- * count, and `ignore_unavailable` keeps applying per search, the way it did in
- * the URL.
+ * list costs 26 bytes a folder: from 156 folders on, the request line went
+ * past the 4 KB Elasticsearch accepts (`http.max_initial_line_length`, a
+ * static setting) and every read failed with a 500. An _msearch header
+ * carries the list in the request body, so the line stays `POST /_msearch`
+ * whatever the folder count, and `ignore_unavailable` keeps applying per
+ * search, the way it did in the URL.
  */
 async function searchAliases<TDocument>(
   index: string[],
@@ -62,8 +63,8 @@ async function searchAliases<TDocument>(
 ): Promise<estypes.MsearchMultiSearchItem<TDocument>> {
   const response = await getElasticsearchClient().msearch<TDocument>(
     { searches: [{ index, ignore_unavailable: true, ...header }, body] },
-    // An aborted signal makes the transport drop the connection, and the
-    // cluster cancels a search whose connection closed
+    // An aborted signal makes the Elasticsearch client drop the connection,
+    // and the cluster cancels a search whose connection closed
     signal ? { signal } : undefined,
   );
   return unwrapSearchResponse(response.responses[0]);
@@ -73,11 +74,13 @@ async function searchAliases<TDocument>(
 type SearchHeader = Omit<estypes.MsearchMultisearchHeader, 'index' | 'ignore_unavailable'>;
 
 /**
- * The answer of a one-search _msearch. A search the cluster could not run
- * comes back as an error item inside a 200, where _search threw instead. A 503
- * item, a cluster with no shard ready yet, is still the outage it was, so the
- * banner and the fail-fast window see it; any other error fails the read with
- * the cluster's own reason in its message.
+ * The answer of an _msearch request that holds one search. A search the
+ * cluster could not run comes back as an error item inside a 200 answer,
+ * where _search threw instead. A 503 item (a cluster with no shard ready yet)
+ * still counts as an outage: it is thrown as ElasticsearchUnavailableError,
+ * so the client shows its outage banner and reads are refused for the next
+ * few seconds (FAIL_FAST_WINDOW_MS in connection.ts). Any other error fails
+ * the read with the cluster's own reason in its message.
  */
 function unwrapSearchResponse<TDocument>(
   item: estypes.MsearchResponseItem<TDocument> | undefined,
@@ -104,12 +107,13 @@ const MAX_LOGGED_SHARD_FAILURES = 5;
 
 /**
  * A read that some folder could not answer comes back without that folder's
- * hits: a red index, a shard still recovering after a restart, or the old
- * version a reindex deletes right after its alias swap. Refusing the page
- * would put the outage banner and the fail-fast window over the whole library
- * while the cluster answers, so the page is served and the log names what is
- * missing. The highlight cap keeps the one failure every page used to hit
- * (a long comment field) from happening at all.
+ * hits. The cause can be an index in red health, a shard still recovering
+ * after a restart, or the old index version that a reindex deletes right
+ * after it moves the folder's alias to the new one. Refusing the page would
+ * show the outage banner and refuse reads for a few seconds across the whole
+ * library while the cluster does answer, so the page is served and the log
+ * names what is missing. The highlight cap (HIGHLIGHT_MAX_ANALYZED_CHARS)
+ * prevents the one failure every page used to hit, a long comment field.
  */
 function warnOnPartialAnswer(shards: estypes.ShardStatistics | undefined): void {
   if (shards === undefined || shards.failed === 0) {
@@ -138,8 +142,9 @@ function buildSortOptions(sortOption: SortOption): estypes.SortCombinations[] {
       return [{ uploadDate: { order: 'desc', missing: '_last' } }];
     case 'date-asc':
       return [{ uploadDate: { order: 'asc', missing: '_last' } }];
-    // Views are long now, and an index built while they were integer stays
-    // until a full reindex: read both as long, so one sort spans every folder
+    // viewCount is a long field now, but an index built while it was an
+    // integer keeps that type until a full reindex. Sorting both as long lets
+    // one sort span every folder
     case 'views-desc':
       return [{ viewCount: { order: 'desc', missing: '_last', numeric_type: 'long' } }];
     case 'views-asc':
@@ -158,7 +163,8 @@ function buildSortOptions(sortOption: SortOption): estypes.SortCombinations[] {
  * not one of them: under the standard tokenizer a `<date>_<title>_<id>` stem
  * written with --restrict-filenames is a single token no phrase matches, while
  * a file named outside the app splits into words that outscored the title at
- * ^4. The title carries those words, and a video without one gets its stem's.
+ * ^4. The title carries those words, and a video without a title gets one
+ * made from its stem.
  */
 export const SEARCH_FIELDS = ['title^3', 'description^2', 'transcriptText^2', 'commentsText'];
 
@@ -219,10 +225,12 @@ function normalizePaging(options: SearchOptions): { from: number; size: number }
  * The _msearch header of a page search.
  *
  * A phrase ranked by relevance is scored with the term statistics of every
- * folder at once (DFS): each folder is an index of one shard, and statistics
- * taken per shard scored a match in a small folder far above the same match in
- * a big one. That costs one more round trip, so only a relevance page with a
- * phrase asks for it. Partial pages stay allowed: see warnOnPartialAnswer.
+ * folder at once: the dfs_query_then_fetch search type, where DFS stands for
+ * Distributed Frequency Search. Each folder is an index of one shard, and
+ * statistics taken per shard scored a match in a small folder far above the
+ * same match in a big one. That costs one more round trip, so only a
+ * relevance page with a phrase asks for it. Partial pages stay allowed: see
+ * warnOnPartialAnswer.
  */
 function pageSearchHeader(hasQuery: boolean, sortOption: SortOption): SearchHeader {
   return hasQuery && sortOption === 'relevance' ? { search_type: 'dfs_query_then_fetch' } : {};
@@ -299,18 +307,20 @@ async function searchPage(
 }
 
 /**
- * The clause a typed phrase matches through: its words as typed, and within
- * the typo budget.
+ * The clause a typed phrase is matched with: its words exactly as typed, and
+ * the same words with the typos that fuzzy matching (fuzziness AUTO) allows.
  *
- * The fuzzy clause alone defeated DFS. On each shard it becomes the near words
- * that shard holds, and a folder with no near word in a field gets no clause
- * for that field at all, so the DFS round read that field's statistics only
- * from the folders that matched. A title match in a one-video folder then
- * weighed what it weighs without DFS and lost to a comment match in a big
- * folder. The clause as typed looks every field up on every shard, which hands
- * DFS the statistics of the whole library, and the fuzzy clause scores on the
- * same field statistics. A word typed right scores in both clauses, so it
- * outscores a near spelling in the same field.
+ * The fuzzy clause alone defeated the library-wide statistics of
+ * pageSearchHeader (DFS, Distributed Frequency Search). On each shard a fuzzy
+ * clause expands into the similar words that shard holds, and a folder with
+ * no similar word in a field gets no clause for that field at all, so the DFS
+ * round read that field's statistics only from the folders that matched. A
+ * title match in a one-video folder was then weighed as it is without DFS,
+ * and lost to a comment match in a big folder. The clause as typed looks
+ * every field up on every shard, which gives DFS the statistics of the whole
+ * library, and the fuzzy clause is scored on the same field statistics. A
+ * correctly typed word scores in both clauses, so it outscores a similar
+ * spelling in the same field.
  */
 function phraseClause(phrase: string): Record<string, unknown> {
   const asTyped = { query: phrase, fields: SEARCH_FIELDS, type: 'best_fields' };
@@ -339,10 +349,11 @@ function pastedVideo(phrase: string): { videoId: string; fromLink: boolean } | n
  *
  * A pasted YouTube link or bare video id is looked up by document id first,
  * the way the details page finds a video, with the same filter, sort and
- * paging. The text search found the newest videos whose descriptions held any
- * link, and never the id itself, which no searched field carries. A link
- * answers with its video or with nothing; a bare word that names no archived
- * video goes on to the text search.
+ * paging. Sent to the text search, a link used to find the newest videos
+ * whose descriptions held any link, and never the video itself, since no
+ * searched field carries the id. A link answers with its video or with
+ * nothing; a bare word that names no downloaded video goes on to the text
+ * search.
  */
 export async function searchVideosWithTotal(
   query?: string,
@@ -469,22 +480,25 @@ export async function getAllVideos(sortOption: SortOption = 'date-desc'): Promis
   return searchVideos(undefined, sortOption);
 }
 
-/** A single-video lookup that found nothing it may hand on, logged once */
+/** Log why a single-video lookup's hit cannot be used, and return null in its place */
 function ignoredHit(id: string | undefined, reason: string): null {
   logger.warn(`Ignoring the index document ${JSON.stringify(id)}: ${reason}`);
   return null;
 }
 
 /**
- * The video a lookup hit names, when the server may act on it. Details,
- * comments, the summary and the file route read and write at the folder,
- * the stem and the subtitle a hit names, and Elasticsearch takes writes from
- * anyone who reaches it. So the hit must parse as a video, sit in a configured
- * folder (handed on as the configured entry), keep a stem isSafeVideoStem
- * accepts (one path segment, not . or .., no backslash or NUL, 200
- * characters at most; the scanner indexes a hand-named stem that breaks this
- * all the same) and name no subtitle or one of its own stem. The parse comes
- * first: an array stem would pass isSafeVideoStem.
+ * The video a lookup hit names, when the server may act on it. The details,
+ * comments, summary and file routes read and write files at the folder, the
+ * stem and the subtitle a hit names, and Elasticsearch accepts writes from
+ * anyone who can reach it. So the hit must:
+ * - parse as a video;
+ * - sit in a configured folder (returned as the configured entry);
+ * - have a stem (the file name the video's files share, without the
+ *   extension) that isSafeVideoStem accepts: one path segment, not . or ..,
+ *   no backslash or NUL byte, 200 characters at most (the scanner still
+ *   indexes a file named by hand that breaks this rule);
+ * - name no subtitle, or a subtitle of its own stem.
+ * The parse comes first: an array stem would pass isSafeVideoStem.
  */
 function trustedVideo(hit: estypes.SearchHit<VideoDocument> | undefined): VideoListItem | null {
   if (hit?._source === undefined) {
@@ -505,11 +519,11 @@ function trustedVideo(hit: estypes.SearchHit<VideoDocument> | undefined): VideoL
   if (!isSafeVideoStem(video.baseName)) {
     return ignoredHit(
       hit._id,
-      `stem ${JSON.stringify(video.baseName)} is not one path segment (not . or .., no backslash or NUL, at most ${MAX_VIDEO_STEM_LENGTH} characters)`,
+      `stem ${JSON.stringify(video.baseName)} is not one path segment (not . or .., no backslash or NUL byte, at most ${MAX_VIDEO_STEM_LENGTH} characters)`,
     );
   }
   if (video.subtitlePath !== undefined && !isOwnSubtitleName(video.baseName, video.subtitlePath)) {
-    return ignoredHit(hit._id, `subtitle ${JSON.stringify(video.subtitlePath)} is not one of its stem`);
+    return ignoredHit(hit._id, `subtitle ${JSON.stringify(video.subtitlePath)} does not belong to its stem`);
   }
   return { ...fromDocument(video), folderPath };
 }

@@ -64,9 +64,10 @@ async function waitForJobToFinish(folderPath: string): Promise<void> {
 
 /**
  * Give the seeded info.json the age a real library's has. A repair keeps the
- * info.json it finds, so its mtime stays where it was; a seed written a moment
- * before the job would fall inside the post-job refresh's mtime window anyway
- * and hide whether the job's own stem is re-read.
+ * info.json it finds, so its mtime stays where it was. After a job, the folder
+ * index re-reads only the info.json files modified since the job started, and
+ * a seed written a moment before the job would fall inside that time span
+ * anyway, hiding whether the server re-reads the stem the job worked on.
  */
 async function ageInfoJson(folderPath: string): Promise<void> {
   const anHourAgo = new Date(Date.now() - 60 * 60 * 1000);

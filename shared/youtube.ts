@@ -95,15 +95,17 @@ function isChannelPath(segments: string[]): boolean {
  * the URL is not one. Accepts the canonical shapes: `/@handle`,
  * `/channel/<id>`, `/c/<name>`, `/user/<name>` and the bare host (yt-dlp
  * resolves the channel from the home page). Only `https:` URLs on the
- * allowlisted YouTube hosts pass, which makes this the SSRF guard of the
- * playlist endpoint: yt-dlp would otherwise fetch an arbitrary URL
- * (file:///etc/passwd, http://169.254.169.254/, …).
+ * allowlisted YouTube hosts pass, which makes this the Server-Side Request
+ * Forgery (SSRF) guard of the playlist endpoint: yt-dlp would otherwise fetch
+ * an arbitrary URL (file:///etc/passwd, http://169.254.169.254/, …).
  *
- * The rebuilt string drops port, query and hash, so yt-dlp never receives
- * the configured text itself. A backslash or userinfo is refused
- * outright: that is where this WHATWG parser and yt-dlp's urlsplit part ways,
- * and `https://www.youtube.com\@127.0.0.1:9200` is www.youtube.com here but
- * host 127.0.0.1, port 9200 to Python.
+ * The rebuilt string drops the port, query and hash, so yt-dlp never
+ * receives the configured text itself. A backslash, or a user name or
+ * password in the URL (`user:pass@`), is refused outright. That is where the
+ * URL parser used here, which follows the URL Standard of the Web Hypertext
+ * Application Technology Working Group (WHATWG), and Python's urlsplit in
+ * yt-dlp disagree: `https://www.youtube.com\@127.0.0.1:9200` is
+ * www.youtube.com here, but host 127.0.0.1, port 9200 to Python.
  */
 export function toChannelUrl(url: string): string | null {
   if (url.includes('\\')) {

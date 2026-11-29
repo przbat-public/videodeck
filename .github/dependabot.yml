@@ -11,8 +11,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    # At least as long as pnpm's minimumReleaseAge (pnpm-workspace.yaml):
-    # a bump of a version younger than the gate fails the strict install
+    # Wait at least as long as minimumReleaseAge in pnpm-workspace.yaml (one
+    # day). pnpm refuses to install a version younger than that, so a bump to
+    # a fresher release would fail the install in CI.
     cooldown:
       default-days: 3
     versioning-strategy: increase
@@ -20,9 +21,10 @@ updates:
       prefix: 'chore(deps)'
     labels: [dependencies]
     groups:
-      # Security fixes arrive as one pull request, however many there are:
-      # with the whole lockfile visible to GitHub, the first scan can raise
-      # a batch of them at once
+      # Security fixes arrive as one pull request, however many there are.
+      # GitHub's dependency graph now reads the whole lockfile (see pmOnFail
+      # in pnpm-workspace.yaml), so its first scan can raise many security
+      # updates at once.
       security:
         applies-to: security-updates
         patterns: ['*']
@@ -42,14 +44,18 @@ updates:
         update-types: ['version-update:semver-major']
       # jsdom 30.1.0 breaks 27 client tests (Radix menus), so the suite-passing
       # version is pinned exactly in client/package.json. Minor and patch
-      # releases both wait for a human who re-runs the client suite before
-      # moving the pin (a minor rule alone lets patches through); a major
-      # still arrives as a pull request.
+      # releases both wait for a person, who re-runs the client suite before
+      # moving the pin. Both update types are listed because a rule for minor
+      # releases alone would still let patch releases through. A new major
+      # version still arrives as a pull request.
       - dependency-name: 'jsdom'
         update-types: ['version-update:semver-minor', 'version-update:semver-patch']
 
-  # The root covers .github/workflows only; the composite action needs its
-  # own directory, or its pins drift from the workflows' (they did).
+  # Dependabot reads only the directories listed here. `/` covers
+  # .github/workflows, and the composite actions under .github/actions need
+  # an entry of their own, or their pinned versions fall behind the
+  # workflows'. That happened: pnpm/action-setup was pinned to one release in
+  # the workflows and to an older one in the composite action.
   - package-ecosystem: github-actions
     directories: ['/', '/.github/actions/*']
     schedule:

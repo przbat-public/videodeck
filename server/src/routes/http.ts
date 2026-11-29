@@ -85,8 +85,9 @@ function tokenMatches(provided: string, expected: string): boolean {
 /**
  * Origins and hosts that may drive the API from a browser context, beyond
  * the built-in local client list: `CORS_ORIGINS`, the exact extension ids
- * when set, and the `ALLOWED_HOSTS` names, whose pages may post where the
- * browser sends no `Sec-Fetch-Site`.
+ * when set, and the `ALLOWED_HOSTS` names. A page on an `ALLOWED_HOSTS` host
+ * is trusted only on a request the browser sends without a `Sec-Fetch-Site`
+ * header.
  */
 export interface AuthMiddlewareOptions {
   extraOrigins?: readonly string[];
@@ -104,8 +105,9 @@ function readOrigin(req: Request): string {
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1']);
 
 /**
- * A hostname lowercased, without the brackets an IPv6 literal carries in a URL
- * or the dot that ends a rooted name (`nas.local.` is `nas.local`)
+ * A hostname lowercased, without the brackets an IPv6 address carries in a
+ * URL and without a trailing dot: a host name may end in one, and
+ * `nas.local.` names the same host as `nas.local`
  */
 function bareHostname(host: string): string {
   return host
@@ -120,20 +122,30 @@ function hostnameOf(authority: string): string {
 }
 
 /**
- * The address the browser used for this request: the first X-Forwarded-Host
- * value (nginx passes on the Host it received), else the Host header. The
- * forwarded value counts only when its name, a trailing dot aside, is one the
- * Host guard in app.ts accepts, loopback or an ALLOWED_HOSTS entry: a proxy
- * that sets Host to an address of its own hides a rebinding page's name from
- * that guard, and the page would otherwise pass here by sending that name as
- * its Origin. With an untrusted forwarded name there is no address at all,
- * never Host: behind such a proxy Host is the proxy's own upstream, where a
- * loopback Origin is a page on the visitor's machine. It reads the raw
- * headers, never req.host, so TRUST_PROXY cannot change the answer. A
- * rebinding page is same-origin with the API once its name resolves here, so
- * it may set the header to anything; the value counts only for a trusted
- * name, and the Origin, which the page cannot choose, must then name that very
- * address.
+ * The address (host and port) the browser used for this request: the first
+ * X-Forwarded-Host value if there is one (nginx passes on the Host header it
+ * received), else the Host header.
+ *
+ * The forwarded value counts only when its host name, ignoring a trailing
+ * dot, is one the Host check in app.ts accepts: a loopback name or an
+ * ALLOWED_HOSTS entry. The reason is DNS rebinding, where an attacker's
+ * domain is made to resolve to this server's address so that the attacker's
+ * page can call the API from the visitor's browser. The Host check in app.ts
+ * refuses such a page by its name, but a proxy that replaces Host with an
+ * address of its own hides that name from the check. Without this rule the
+ * page would then pass here, because its Origin names the same host as the
+ * forwarded value.
+ *
+ * When the forwarded name is not trusted, the answer is an empty string, not
+ * the Host header: behind such a proxy, Host is the proxy's own upstream
+ * address, and there an Origin on a loopback address is a page on the
+ * visitor's own machine.
+ *
+ * This reads the raw headers, never `req.host`, so TRUST_PROXY cannot change
+ * the answer. Once its domain resolves to this server, a rebinding page is
+ * same-origin with the API and may set X-Forwarded-Host to anything. That
+ * does not help it: the value counts only for a trusted name, and the Origin,
+ * which the page cannot choose, must then name that same address.
  */
 function requestAuthority(req: Request, allowedHosts: readonly string[]): string {
   const header = readString(req.headers['x-forwarded-host']);
@@ -147,9 +159,10 @@ function requestAuthority(req: Request, allowedHosts: readonly string[]): string
 }
 
 /**
- * Whether a browser request without `Sec-Fetch-Site` may go on, judged by its
- * Origin. Browsers leave the marker out for a plain-HTTP address that is not
- * loopback, which is how a LAN deploy is reached, so there:
+ * Whether a browser request without the `Sec-Fetch-Site` header may go on,
+ * judged by its Origin. Browsers leave that header out when the address is
+ * plain HTTP and not loopback, which is how a deploy on the local network
+ * (LAN) is reached. For such a request:
  * - no Origin passes (curl, the server itself, a same-origin GET), and the
  *   token decides;
  * - `null` or an Origin that does not parse is refused;
@@ -187,10 +200,10 @@ export function isTrustedUnmarkedOrigin(
   );
 }
 
-/** What the guard for /api answers a request: let it through, or refuse it with this status and body */
+/** What the access check for /api answers a request: let it through, or refuse it with this status and body */
 export type AuthDecision = { allowed: true } | { allowed: false; status: 401 | 403; body: ApiError };
 
-/** The guard's decision for one request, taken from its headers alone */
+/** The access check's decision for one request, taken from its headers alone */
 export type Authorizer = (req: Request) => AuthDecision;
 
 const ALLOWED: AuthDecision = { allowed: true };
@@ -205,15 +218,17 @@ const UNMARKED_ORIGIN_REFUSAL =
 /** An extension is refused only when EXTENSION_ORIGINS is set without its id */
 const EXTENSION_ORIGIN_REFUSAL = 'Requests from this extension are not allowed. List its origin in EXTENSION_ORIGINS.';
 
-/** No ALLOWED_HOSTS entry lets a loopback page in, so only CORS_ORIGINS can */
-const LOOPBACK_ORIGIN_REFUSAL = 'Requests from a loopback page are not allowed. List its origin in CORS_ORIGINS.';
+/** No ALLOWED_HOSTS entry lets in a page on a loopback address, so only CORS_ORIGINS can */
+const LOOPBACK_ORIGIN_REFUSAL =
+  'Requests from a page on localhost or another loopback address are not allowed. List its origin in CORS_ORIGINS.';
 
 /** isTrustedUnmarkedOrigin refuses `null` before it reads any list, so no setting lets one in */
 const NULL_ORIGIN_REFUSAL = 'Requests from an opaque origin (null) are not allowed.';
 
 /**
- * The refusal of a request without the marker, naming the setting that would
- * let its Origin in, and none for an opaque one
+ * The refusal message for a request without the `Sec-Fetch-Site` header. It
+ * names the setting that would let the request's Origin in, or no setting for
+ * an opaque (`null`) Origin, which no setting lets in
  */
 function unmarkedRefusal(origin: string): string {
   if (origin === 'null') {
@@ -229,11 +244,12 @@ function unmarkedRefusal(origin: string): string {
 }
 
 /**
- * The refusal a browser request earns by where it comes from, or null. The
- * marked verdicts come first and stay as they were: cross-site whatever the
- * Origin, then a same-site Origin off the trusted list. A request without the
- * marker is judged by its Origin (isTrustedUnmarkedOrigin); `same-origin` and
- * `none` pass.
+ * The refusal a browser request gets because of where it comes from, or null
+ * when its origin is acceptable. The `Sec-Fetch-Site` header is read first:
+ * `cross-site` is refused whatever the Origin, and `same-site` is refused
+ * when the Origin is not a trusted origin (the dev clients, `CORS_ORIGINS`,
+ * the allowed extension ids). A request without the header is judged by its
+ * Origin (isTrustedUnmarkedOrigin). `same-origin` and `none` pass.
  */
 function refuseByOrigin(req: Request, options: AuthMiddlewareOptions): AuthDecision | null {
   const site = req.headers['sec-fetch-site'];
@@ -258,11 +274,12 @@ function refuseByOrigin(req: Request, options: AuthMiddlewareOptions): AuthDecis
 }
 
 /**
- * The decision of the guard for /api. createAuthMiddleware answers with it,
- * and the rate limit asks it before a media read may skip the count (app.ts),
- * so the two cannot disagree on which requests get through.
+ * The access check for /api. createAuthMiddleware answers requests with its
+ * decision, and the rate limit in app.ts asks it before it leaves a media
+ * read out of the count, so the two cannot disagree on which requests get
+ * through.
  *
- * Browser requests are judged by the `Sec-Fetch-Site` marker first, in every
+ * Browser requests are judged by the `Sec-Fetch-Site` header first, in every
  * mode:
  * - `cross-site` is refused outright. A token does not change that: the nginx
  *   side injects the token into everything it proxies, so a request carrying
@@ -270,20 +287,24 @@ function refuseByOrigin(req: Request, options: AuthMiddlewareOptions): AuthDecis
  * - `same-site` (another port or subdomain on this host) is refused unless the
  *   `Origin` is on the trusted list, which is the local dev clients plus
  *   `CORS_ORIGINS` and the allowed extension ids.
+ * - no `Sec-Fetch-Site` header at all, which is what a browser sends to a
+ *   plain-HTTP address that is not loopback: the `Origin` decides
+ *   (isTrustedUnmarkedOrigin). This way a foreign page cannot send a write
+ *   to a deploy on the local network (LAN) with the token that nginx adds. A
+ *   link or an image sends no Origin, and its GET goes on to the token
+ *   check, like a request from curl.
  *
- * - no marker at all, which is what a browser sends a plain-HTTP address that
- *   is not loopback: the `Origin` decides (isTrustedUnmarkedOrigin), so a
- *   foreign page cannot send a write to a LAN deploy with the token nginx
- *   adds. A link or an image sends no Origin, and its GET goes on to the
- *   token like curl's.
- *
- * A request without an Origin (curl, the server itself) goes on to the token.
+ * A request without an Origin (curl, the server itself) goes on to the token
+ * check.
  *
  * With a configured token every remaining request needs
  * `Authorization: Bearer <token>` (the Chrome extension sends it from its
  * options). With `requireToken` the open mode below is disabled entirely.
  * Without a token the API stays open for non-browser clients and for the local
  * web client.
+ *
+ * docs/API.md (section Browser requests) and README.md draw this decision as a
+ * diagram.
  */
 export function createAuthorizer(
   token: string | undefined,
@@ -310,7 +331,7 @@ export function createAuthorizer(
   };
 }
 
-/** Guard for /api: passes on what `authorize` allows and answers its refusal otherwise */
+/** Middleware for /api and /metrics: passes on what `authorize` allows, and answers with its refusal otherwise */
 export function createAuthMiddleware(authorize: Authorizer): (req: Request, res: Response, next: NextFunction) => void {
   return (req, res, next) => {
     const decision = authorize(req);

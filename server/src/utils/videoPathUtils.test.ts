@@ -153,7 +153,8 @@ describe('getVideoFilePath', () => {
 
 describe('validateVideosFolder', () => {
   // process.env outlives a test file inside a vitest worker, so the value goes
-  // back the way this file found it (config.test.ts explains the neighbours).
+  // back the way this file found it (config.test.ts explains which later files
+  // of the worker depend on that).
   const originalVideosFolderPath = process.env.VIDEOS_FOLDER_PATH;
   let base: string;
 

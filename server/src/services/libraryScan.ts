@@ -8,9 +8,10 @@ import path from 'node:path';
  *
  * One half of the library: the roots, the segment-level glob expansion, the
  * two scans (a synchronous one for the cold boot, an asynchronous one for every
- * pass after it) and the directories a watch has to sit on to see their result
- * move. Nothing here holds state or publishes anything, so it can be read and
- * tested on its own; `libraryState.ts` owns the snapshot these scans feed.
+ * pass after it) and the directories a file-system watch has to be placed on
+ * to notice when a scan's result would change. Nothing here holds state or
+ * publishes anything, so it can be read and tested on its own;
+ * `libraryState.ts` owns the snapshot these scans feed.
  */
 
 // ---------------------------------------------------------------------------
@@ -319,16 +320,18 @@ function longestExistingAncestor(dir: string): string | null {
 }
 
 /**
- * The directories whose own entries decide what one root resolves to, which
- * is where a plain watch has to sit to see the folder list move. A literal
- * root appears, leaves or is renamed in its parent. A glob root is decided by
- * its literal prefix, then by every directory each glob level matches, down
- * to the parents of the last level. The folders the last level matches are
- * left out: a running download writes into a channel folder all the time, and
- * none of those writes can change the list. A directory that only becomes a
- * channel folder after it appeared is therefore left to the backstop. While
- * the prefix, or a literal root's parent, is away, its longest existing
- * ancestor stands in, since that is where the drive shows up again.
+ * The directories whose own entries decide what one root resolves to. A
+ * plain (non-recursive) watch has to be placed on these to notice the folder
+ * list change. A literal root appears, disappears or is renamed in its
+ * parent. A glob root is decided by its literal prefix, then by every
+ * directory each glob level matches, down to the parents of the last level.
+ * The folders the last level matches are left out: a running download writes
+ * into a channel folder all the time, and none of those writes can change the
+ * list. A directory that only becomes a channel folder after it appeared is
+ * therefore left to the backstop timer, the periodic rescan in
+ * libraryWatch.ts. While the prefix, or a literal root's parent, is missing
+ * (its drive is not mounted), its longest existing ancestor stands in, since
+ * that is where the drive shows up again.
  */
 export function watchDirectoriesFor(root: string): string[] {
   const resolved = path.resolve(root);

@@ -24,9 +24,10 @@ import type { RouteHandler } from '../http';
  */
 
 /**
- * Content type and cache headers for a served file extension. Thumbnails come
- * in every format the thumbnail rule accepts (utils/thumbnails.ts): a `.jpg`
- * or `.png` the index points at used to go out as octet-stream, uncached.
+ * Content type and cache headers for a served file extension. Thumbnails get
+ * the right type for every format utils/thumbnails.ts accepts; without that,
+ * a `.jpg` or `.png` thumbnail the index points at would go out as
+ * application/octet-stream and uncached.
  */
 function fileContentType(ext: string): { contentType: string; immutable: boolean } {
   if (ext === '.mp4') {
@@ -129,7 +130,7 @@ export const serveFile: RouteHandler<{ filename: string }, never> = async (req, 
     // pinning the text to the left edge — strip the settings so the browser
     // centers the cues the way it does for plain WebVTT. A metadata update
     // can replace a subtitle under the same name (refreshStaging.ts moves a
-    // changed one in) — always revalidate, never serve a stale cue file.
+    // changed one in), so always revalidate and never serve a stale cue file.
     try {
       const vtt = await fs.readFile(realPath, 'utf-8');
       res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
@@ -144,15 +145,18 @@ export const serveFile: RouteHandler<{ filename: string }, never> = async (req, 
   const { contentType, immutable } = fileContentType(ext);
   res.setHeader('Content-Type', contentType);
   if (immutable) {
-    // A year without revalidation, because no job of the app puts new bytes
-    // under a media or thumbnail name that already exists: a download writes
-    // a stem that is not there yet, an update or a comment repair never
-    // touches the media and keeps an archived thumbnail (commitThumbnail in
-    // refreshStaging.ts), and a sidecar repair runs with --no-overwrites. A
-    // missing file answers 404 under the API's no-store, so its absence is
-    // not cached either. The stem is no content address, though: a file
-    // replaced by hand, or deleted and repaired under its old name, stays
-    // stale in a browser that cached it, until eviction or a hard reload.
+    // Cached for a year without revalidation, because no job of the app
+    // writes new bytes under a media or thumbnail name that already exists:
+    // - a download writes under a stem (the file name a video's files share,
+    //   without the extension) that is not on disk yet;
+    // - an update or a comment repair never touches the media and keeps the
+    //   thumbnail already there (commitThumbnail in refreshStaging.ts);
+    // - a repair of missing sidecar files runs yt-dlp with --no-overwrites.
+    // A missing file answers 404 with the API's Cache-Control: no-store, so
+    // its absence is not cached either. The name does not change with the
+    // content, though: a file replaced by hand, or deleted and repaired under
+    // its old name, stays stale in a browser that cached it, until the
+    // browser evicts it or the user does a hard reload.
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   }
   res.sendFile(realPath);

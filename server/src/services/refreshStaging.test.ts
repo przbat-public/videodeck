@@ -55,7 +55,7 @@ describe('mergeInfoJson', () => {
   });
 
   it('keeps the whole archived comment section when the fresh run has none', () => {
-    // Comments turned off upstream since the download: yt-dlp writes no
+    // Comments turned off on YouTube since the download: yt-dlp writes no
     // comments key at all
     const old = { id: 'v', comment_count: 2, comments: [comment('a'), comment('b')] };
 
@@ -85,7 +85,7 @@ describe('mergeInfoJson', () => {
     expect(mergeInfoJson(old, { id: 'v', description: 'Fresh.' }).merged.description).toBe('Fresh.');
   });
 
-  it('keeps the fresh key order, so the id and the title stay in the head the index reads', () => {
+  it('keeps the fresh key order, so the id and the title stay in the first bytes the index reads', () => {
     const { merged } = mergeInfoJson({ like_count: 1, id: 'v' }, { id: 'v', title: 't' });
 
     expect(Object.keys(merged).slice(0, 2)).toEqual(['id', 'title']);
@@ -163,8 +163,8 @@ describe('commitStagedRefresh', () => {
   });
 
   it('keeps an archived human subtitle that YouTube now offers only as machine captions', async () => {
-    // Once the manual track is gone upstream, yt-dlp writes the automatic one
-    // under the same name
+    // Once the human track is gone from YouTube, yt-dlp writes the machine
+    // captions under the same name
     await seedLive({
       [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: { en: [{ ext: 'vtt', name: 'English' }] } }),
       [`${STEM}.en.vtt`]: 'WEBVTT\n\nwritten by a person\n',
@@ -204,8 +204,9 @@ describe('commitStagedRefresh', () => {
   });
 
   it('remembers a human track across a refresh that brought no file for it', async () => {
-    // Run 1: the human track is gone upstream and the machine one was
-    // throttled, so nothing is staged for en. Run 2 brings machine captions.
+    // Run 1: the human track is gone from YouTube and the machine captions
+    // were throttled, so nothing is staged for en. Run 2 brings machine
+    // captions.
     await seedLive({
       [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: { en: [{ ext: 'vtt' }] } }),
       [`${STEM}.en.vtt`]: 'WEBVTT\n\nwritten by a person\n',
@@ -412,7 +413,7 @@ describe('commitStagedRefresh', () => {
     expect(report.notes.join(' ')).toMatch(/too large to merge/);
   });
 
-  it('checks the id at the head of an info.json too large to merge', async () => {
+  it('checks the id in the first bytes of an info.json too large to merge', async () => {
     await seedLive({ [`${STEM}.info.json`]: JSON.stringify({ id: 'other', comments: ['x'.repeat(200)] }) });
     await stage({ [`${STEM}.description`]: 'Mine.' });
 
@@ -463,7 +464,7 @@ describe('commitStagedRefresh', () => {
 
   it('runs one commit at a time, across folders', async () => {
     // Parsing a comment-heavy info.json holds the heap and blocks the event
-    // loop; two folders' hook chains must not do it at once
+    // loop; the post-job hook chains of two folders must not do it at once
     const other = await fs.mkdtemp(path.join(os.tmpdir(), 'refresh-staging-other-'));
     try {
       await stage({ [`${STEM}.description`]: 'First.' });

@@ -21,9 +21,9 @@ const UPLOAD_DATE_PREFIX_RE = /^(\d{8}|NA)_/;
 /**
  * A readable title from a file stem, for a video whose metadata has none.
  * Older downloads are named `<upload_date>_<title>`, newer ones end in the
- * video id as well. The id goes only when it is this video's whole suffix: an
- * id may hold `_` and `-`, and an older title may end in a word that merely
- * looks like one.
+ * video id as well. The id is removed only when the stem ends in `_` plus
+ * this video's id: an id may contain `_` and `-`, and an older title may end
+ * in a word that merely looks like an id.
  */
 export function titleFromStem(stem: string, videoId: string | undefined): string {
   const idSuffix = videoId ? `_${videoId}` : undefined;
@@ -50,10 +50,11 @@ export function isSafeVideoStem(value: string): boolean {
 /**
  * Whether a stem may go into yt-dlp's `-o` template: a safe stem without `$`.
  * yt-dlp runs the template through os.path.expandvars before it fills in the
- * fields, and `$$` is no escape on POSIX, so `$API_TOKEN.%(ext)s` would name
- * the file after the token. The folder index and the queue state keep
- * isSafeVideoStem: a hand-named file with a `$` stays indexed, searchable
- * and playable, and only a yt-dlp run on it is refused.
+ * fields, and `$$` is no escape on POSIX systems (Linux, macOS), so
+ * `$API_TOKEN.%(ext)s` would name the file after the token. The folder index
+ * and the queue state keep isSafeVideoStem: a file named by hand with a `$`
+ * stays indexed, searchable and playable, and only a yt-dlp run on it is
+ * refused.
  */
 export function isTemplateSafeStem(value: string): boolean {
   return isSafeVideoStem(value) && !value.includes('$');

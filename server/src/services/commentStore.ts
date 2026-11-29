@@ -15,19 +15,21 @@ import { MAX_INFO_JSON_BYTES } from './folderIndex';
  * must not re-parse them on every request, and once a download rewrites the
  * file, the mtime changes and the next read gets the fresh tree.
  *
- * The cache is bounded by memory, not by a count: it used to keep fifty
+ * The cache is bounded by memory, not by a count. It used to keep fifty
  * trees whatever their size, and fifty files of a hundred megabytes outgrow
- * a 4 GB heap. Every tree weighs its file size times
- * TREE_HEAP_BYTES_PER_FILE_BYTE, the trees together may hold
- * CACHE_HEAP_SHARE of the heap limit, and the tree read longest ago goes
- * first. Two requests that miss the cache at once share one parse.
+ * a 4 GB heap. Each tree is counted as its file size times
+ * TREE_HEAP_BYTES_PER_FILE_BYTE, all cached trees together may take up
+ * CACHE_HEAP_SHARE of the heap limit, and the tree read longest ago is
+ * dropped first. Two requests that miss the cache at the same time share one
+ * parse.
  */
 
 /**
- * Heap a parsed tree holds per byte of its info.json, measured after a gc on
- * Node 24 with 40,000 comments: 1.17 for ASCII text up to 1.61 for long
- * Polish comments. One letter outside Latin-1, as nearly every Polish
- * diacritic is, makes V8 store the whole string at two bytes a character.
+ * Heap a parsed tree holds per byte of its info.json, measured after a
+ * garbage collection on Node 24 with 40,000 comments: 1.17 for ASCII-only
+ * text up to 1.61 for long Polish comments. One letter outside Latin-1, as
+ * nearly every Polish diacritic is, makes V8 (Node's JavaScript engine) store
+ * the whole string at two bytes a character.
  * The comments this app opens are mostly Polish, and a factor set high only
  * caches fewer trees, so it sits above that range.
  */
@@ -47,7 +49,10 @@ const cache = new Map<string, CacheEntry>();
 /** Sum of the weights in the cache */
 let cachedWeight = 0;
 
-/** Parses in flight by folder, stem and mtime, so a rewritten file never joins the parse of its older version */
+/**
+ * Parses that are running, by folder, stem and mtime. A rewritten file has a
+ * new mtime, so a request for it never waits on the parse of its older version
+ */
 const parses = createSingleFlight<string, CommentWithReplies[]>();
 
 export function invalidateCommentCache(): void {
@@ -57,9 +62,9 @@ export function invalidateCommentCache(): void {
 
 /**
  * Store a tree as the most recently read one, then drop the trees read
- * longest ago until the rest fits the budget. The tree just stored always
- * stays, even when it alone passes the budget: the request that parsed it is
- * about to page through it.
+ * longest ago until the rest fits the memory budget (CACHE_HEAP_SHARE of the
+ * heap limit). The tree just stored always stays, even when it alone exceeds
+ * the budget: the request that parsed it is about to page through it.
  */
 function remember(key: string, entry: CacheEntry): void {
   const previous = cache.get(key);
@@ -82,9 +87,10 @@ function remember(key: string, entry: CacheEntry): void {
 
 /**
  * The text of an info.json and its length in bytes, from one read. The tree
- * is weighed by those bytes, not by the stat taken before: an update or a
- * comment repair can rename a new file into place in between, and a small
- * file grown to hundreds of megabytes would be booked at its old size.
+ * is weighed by those bytes, not by the size from the earlier stat: an
+ * update or a comment repair can rename a new file into place in between,
+ * and a small file that grew to hundreds of megabytes would be counted at its
+ * old size.
  * Nothing holds the buffer once this returns, so the parse holds only the
  * text, as it did when readFile decoded the file itself.
  */
@@ -112,8 +118,9 @@ export async function loadCommentTree(folderPath: string, baseName: string): Pro
     throw error;
   }
   if (size > MAX_INFO_JSON_BYTES) {
-    // No string holds the file, so no parse can reach its comments: the
-    // video opens without them instead of failing every comments page
+    // The file is larger than the longest string V8 can hold, so no parse can
+    // reach its comments: the video opens without them instead of failing
+    // every comments page
     return [];
   }
 

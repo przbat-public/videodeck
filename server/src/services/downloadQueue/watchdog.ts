@@ -19,8 +19,8 @@ export function killProcessGroup(child: SpawnedProcess | undefined, signal: Node
     return;
   }
   child.kill(signal);
-  // Never below 2: a group id of 1 would make the call a broadcast to every
-  // process the server user can signal
+  // Never below 2: with a process group id of 1 the call would be
+  // process.kill(-1), which signals every process the server's user may signal
   if (child.pid !== undefined && child.pid > 1) {
     try {
       process.kill(-child.pid, signal);

@@ -19,16 +19,19 @@ import { folderReindexInFlight, indexVideosFromDisk } from '../videoScanner';
 /**
  * Mark a finished job whose media never appeared on disk.
  *
- * yt-dlp runs with `-i`, so a download that produced nothing at all (subtitle
- * only, a half-written file removed afterwards) still exits 0. The queue then reported a green job, the
- * console counted the video as downloaded, and the video was not there. The
- * disk is the only witness worth trusting, so the job carries the verdict.
+ * yt-dlp runs with `-i` (--ignore-errors), so a download that produced
+ * nothing at all (subtitles only, or a half-written file removed afterwards)
+ * still exits 0. The queue then reported a green job, the channel console
+ * (the client's /download page) counted the video as downloaded, and the
+ * video was not there. The disk is the only witness worth trusting, so the
+ * job records whether its file is there.
  *
- * The verdict reads the index the post-job refresh returned, not the one on
- * disk before it: the enqueue route builds the folder index before the job
- * runs, so that one never lists the video the job downloaded, and every
- * successful download used to come out flagged. `files` is the folder as the
- * job left it, listed before the refresh writes anything of its own.
+ * This check reads the index that the index refresh after the job returned,
+ * not the one on disk before it. The enqueue route builds the folder index
+ * before the job runs, so that older index never lists the video the job
+ * downloaded, and every successful download used to come out flagged.
+ * `files` is the folder as the job left it, listed before the refresh writes
+ * anything of its own.
  *
  * Returns the log line to append, or null for a job that produced its file.
  */
@@ -45,7 +48,7 @@ export function detectIncompleteJob(job: QueueJob, index: FolderIndex, files: Se
   }
   const baseName = index.entries[job.videoId]?.baseName ?? job.baseName;
   if (baseName === undefined) {
-    // The refresh adds a video only once its media file is there
+    // The index refresh adds a video only once its media file is on disk
     return `incomplete: ${job.videoId} has no video file on disk after a successful exit`;
   }
   if (findVideoFile(baseName, files) !== undefined) {
@@ -69,23 +72,25 @@ export function detectIncompleteJob(job: QueueJob, index: FolderIndex, files: Se
  * of losing the video from search until the next full reindex.
  */
 export async function indexChangedVideos(job: QueueJob): Promise<void> {
-  // Listed before the refresh, which can write into the folder: the verdict
-  // needs the folder as the job left it
+  // Listed before the index refresh, which can write into the folder: the
+  // completeness check (detectIncompleteJob) needs the folder as the job
+  // left it
   const files = await listVisibleFiles(job.folderPath).then(
     (names) => new Set(names),
     (error: unknown) => {
       // A folder that cannot be listed must not turn a finished job into a
-      // failed one: the next queue poll simply shows no verdict.
+      // failed one: the job is then simply not checked for a missing file.
       logger.warn(`Job ${job.id}: could not verify the download: ${error instanceof Error ? error.message : error}`);
       return null;
     },
   );
 
   const since = new Date(job.startedAt ?? job.createdAt).getTime();
-  // An update or a repair names the stem it worked on. A sidecar repair
-  // leaves that stem's info.json untouched (--no-overwrites), so the mtime
-  // window alone would never see the subtitle it fetched: the stem is re-read
-  // regardless.
+  // An update or a repair names the stem it worked on (the file name a
+  // video's files share, without the extension). A repair of missing sidecar
+  // files leaves that stem's info.json untouched (--no-overwrites), so looking
+  // only for info.json files modified since the job started would never see
+  // the subtitle it fetched. The stem is therefore re-read either way.
   const ownStem = job.type !== 'download' && job.baseName !== undefined ? [job.baseName] : [];
   const { index, changed } = await refreshIndex(job.folderPath, since, ownStem);
   if (files !== null) {
@@ -100,10 +105,11 @@ export async function indexChangedVideos(job: QueueJob): Promise<void> {
   }
   const reindex = folderReindexInFlight(job.folderPath);
   if (reindex) {
-    // The batch would wait for the new index version inside
-    // indexVideosFromDisk, and the job with it: a job counts as running until
-    // its hook returns, and a running download holds its folder. So the batch
-    // goes in once the reindex settles, and the job ends now.
+    // A reindex of this folder is running. Indexing now would make
+    // indexVideosFromDisk wait for the new index version, and the job would
+    // wait with it: a job counts as running until its hook returns, and a
+    // running download keeps the folder's other downloads from starting. So
+    // the batch is indexed once the reindex finishes, and the job ends now.
     logger.info(`Job ${job.id}: ${baseNames.length} changed videos wait for the reindex of ${job.folderPath}`);
     void reindex
       .then(() => indexBatch(job, baseNames))
@@ -116,7 +122,7 @@ export async function indexChangedVideos(job: QueueJob): Promise<void> {
   await indexBatch(job, baseNames);
 }
 
-/** Index a job's changed videos, with the bounded retry when part of the batch did not land */
+/** Index a job's changed videos, and schedule the bounded retry when part of the batch was not indexed */
 async function indexBatch(job: QueueJob, baseNames: string[]): Promise<void> {
   // indexVideosFromDisk logs per-video failures and never rejects, so a short
   // count is the only signal that part of the batch did not land.
@@ -163,9 +169,11 @@ export function clearIndexRetries(): void {
 /**
  * Retry indexing a batch of videos, merged into the folder's pending retry.
  * A newer failure used to replace the pending batch, so the videos of the
- * earlier one never reached search and nothing said so. Now the batches are
- * a union, and the earliest attempt wins: a fresh failure restarts the
- * backoff, and an old batch's give-up never takes a newer one with it.
+ * earlier batch never reached search and nothing reported it. Now the
+ * pending retry holds the union of the batches and takes the lowest attempt
+ * number among them. A fresh failure therefore restarts the backoff, and an
+ * old batch that has used up its retries never gives up on a newer batch
+ * with it.
  */
 function scheduleIndexRetry(folderPath: string, baseNames: string[], attempt = 0): void {
   const pending = indexRetries.get(folderPath);

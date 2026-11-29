@@ -86,8 +86,8 @@ describe('failure journeys — permanent errors, rate limits, broken dependencie
     // downloads share one folder, and the queue runs one download per folder
     // at a time, so they run one after another. The page polls the queue
     // every 1.5 s, which lets each row's error arrive one poll after the one
-    // before it. Every wait gets the same budget; the later ones used to get
-    // the default 1 s.
+    // before it. Every wait gets the same 30 s timeout; the later ones used to
+    // get the default 1 s.
     const settled = { timeout: 30_000 };
     await within(section).findByText(
       'Ten film jest dostępny tylko dla członków kanału (members-only)',
@@ -116,7 +116,8 @@ describe('failure journeys — permanent errors, rate limits, broken dependencie
     try {
       const page = await renderApp('/video/deepE2e0003');
       await screen.findByRole('heading', { name: 'Nowoczesne kino' });
-      // A page view only reads; the button's POST runs the pipeline
+      // Opening the page only reads the stored summary; the button's POST runs
+      // the summary pipeline
       await page.user.click(
         await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 }),
       );

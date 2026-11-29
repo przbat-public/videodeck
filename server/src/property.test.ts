@@ -176,7 +176,7 @@ describe('extractYoutubeVideoId', () => {
 });
 
 describe('toChannelUrl', () => {
-  /** The authority a generic URL parser, such as yt-dlp's urlsplit, reads */
+  /** The authority (host and port) a generic URL parser, such as yt-dlp's urlsplit, reads */
   const authorityOf = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1];
   const part = fc.constantFrom(
     '\\',
@@ -214,7 +214,7 @@ describe('toChannelUrl', () => {
     expect(toChannelUrl('https://www.youtube.com')).toBe('https://www.youtube.com');
   });
 
-  it('refuses the forms where the WHATWG parser and urlsplit read different hosts', () => {
+  it("refuses the forms where the WHATWG URL parser (Node's URL) and urlsplit read different hosts", () => {
     expect(toChannelUrl('https://www.youtube.com\\@127.0.0.1:9200')).toBeNull();
     expect(toChannelUrl('https://user@www.youtube.com/@a')).toBeNull();
     expect(toChannelUrl('https://www.youtube.com/watch?v=abcdefghijk')).toBeNull();
@@ -319,9 +319,10 @@ describe('groupFilesByStemPrefix', () => {
   );
 
   it("gives findVideoFiles the answer of the whole listing from a stem's group alone", () => {
-    // A rule that reads another stem's sibling differs only in a listing that
-    // keeps that sibling's files and drops the stem's own, which the default
-    // 100 runs missed in about three seeds of ten; 500 take some 40 ms
+    // A rule that wrongly reads another stem's sibling gives a different answer
+    // only for a listing that keeps that sibling's files and drops the stem's
+    // own. The default 100 runs missed that case for about three seeds in ten,
+    // so this test asks for 500 runs, which take about 40 ms
     fc.assert(
       fc.property(folderArb, ({ stems, listing }) => {
         const groups = groupFilesByStemPrefix(listing);

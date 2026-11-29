@@ -45,39 +45,42 @@ export function buildIndexVersionName(folderPath: string, now: Date = new Date()
 
 /**
  * Text analysis for search: diacritics folding, so `srodek` finds `środek`
- * and `ŚRODEK` without the user typing diacritics, and English possessives cut
- * to their word, so `world` finds "World's". The standard tokenizer keeps
- * world's as one token, two edits from `world`, while fuzziness AUTO gives a
- * five-letter word one. Polish stemming/stopwords would need the
- * `analysis-stempel` plugin (not in the stock docker image), so this analyzer
- * sticks to built-in components only; an index keeps the chain it was created
+ * and `ŚRODEK` without the user typing diacritics, and English possessives
+ * cut back to their word, so `world` finds "World's". The standard tokenizer
+ * keeps world's as one token, two edits away from `world`, while fuzzy
+ * matching (fuzziness AUTO) allows a five-letter word only one edit. Polish
+ * stemming/stopwords would need the `analysis-stempel` plugin (not in the
+ * stock docker image), so this analyzer sticks to built-in components only;
+ * an index keeps the analysis chain (tokenizer and filters) it was created
  * with until the next full reindex.
  */
 const SEARCH_ANALYZER = 'polish_folded';
 
 /**
- * Lucene's English possessive stemmer: strips a trailing 's, written with ',
- * ’ or ＇. It runs after asciifolding, which turns ‘ into ', so those four
- * spellings reach it as one it knows. U+02BC (modifier letter apostrophe) is
- * not among them: neither filter maps it, and it is rare in titles.
+ * The English possessive stemmer of Lucene (the search library inside
+ * Elasticsearch): strips a trailing 's, written with ', ’ or ＇. It runs after
+ * asciifolding, which turns ‘ into ', so all four apostrophes reach it in a
+ * form it knows. U+02BC (modifier letter apostrophe) is not among them:
+ * neither filter maps it, and it is rare in titles.
  */
 const POSSESSIVE_FILTER = 'english_possessive';
 
 /**
- * The version of the rules a new index is built under, stamped in its
- * mapping's `_meta`: the analysis chain, the field types and what a scan
- * writes into it. A change that only a rebuild brings to an existing index
- * raises it, because an `onlyMissing` run and a disk swap both keep the index
- * a folder has, and the same analyzer name can hide another chain. An index
- * without the stamp predates version 1.
+ * The version of the rules a new index is built under, stored in its
+ * mapping's `_meta`. The rules cover the analysis chain, the field types and
+ * what a folder scan writes into the index. Any change that an existing index
+ * only gets by being rebuilt raises this number, because a reindex with
+ * `onlyMissing` and a disk swap both keep the index a folder already has, and
+ * the same analyzer name can stand for a different chain. An index without
+ * the stamp was built before version 1.
  */
 const INDEX_ANALYSIS_VERSION = 1;
 
 /** What the current version brings over the one before, for the boot warning */
 const INDEX_ANALYSIS_CHANGES =
   'long view counts, English possessives cut to their word, auto-captions read once per line, ' +
-  'videos without a thumbnail, capped comment text, info.json files past the string limit indexed ' +
-  'from their head and no captions taken from a sibling video';
+  'videos without a thumbnail, capped comment text, info.json files too large to read as one string indexed ' +
+  'by their id and title, and no subtitles taken from another video whose file name extends this one';
 
 const INDEX_MAPPINGS = {
   _meta: { analysis_version: INDEX_ANALYSIS_VERSION },
@@ -280,7 +283,7 @@ const ClusterBlocksSchema = z.object({
     .optional(),
 });
 
-/** One line per window for a cluster whose blocks cannot be read */
+/** At most one log line per 30 seconds for a cluster whose blocks cannot be read */
 export const writeBlockLogThrottle = new LogThrottle(30_000);
 
 /** Whether one of the blocks stops writes */
@@ -289,19 +292,21 @@ function stopsWrites(blocks: Record<string, z.infer<typeof ClusterBlockSchema>> 
 }
 
 /**
- * Whether the cluster takes writes into the library. A ping only proves that
- * it answers: the flood-stage disk watermark puts
- * index.blocks.read_only_allow_delete on every index of a full node, and from
- * then on search works while every write answers 429. A block at the write
- * level on the cluster, or on one of the library's indices, is `refused`.
+ * Whether the cluster accepts writes into the library. A ping only proves
+ * that it answers. When a node's disk passes the flood-stage watermark,
+ * Elasticsearch puts index.blocks.read_only_allow_delete on every index of
+ * that node, and from then on search works while every write is answered
+ * with HTTP 429 (Too Many Requests). A block at the write level on the
+ * cluster, or on one of the library's indices, gives `refused`.
  *
- * `unknown` when the cluster does not say. Reading its state needs
- * cluster:monitor/state. The ping before it needs cluster:monitor/main, and
- * the monitor privilege grants both, so a user without monitor never gets
- * here: the ping fails and the cluster reads as down. Only a role that grants
- * the ping and not the state answers 403 on every probe, which is a setting
- * rather than news. Any other failure, or an answer of a shape this does not
- * read, logs once per window. Either way the probe never reports a block it
+ * `unknown` when the cluster does not say. Reading its state needs the
+ * cluster:monitor/state privilege. The ping before it needs
+ * cluster:monitor/main, and the monitor privilege grants both, so a user
+ * without monitor never gets here: the ping fails and the cluster counts as
+ * down. Only a role that allows the ping but not the state read gets a 403
+ * on every probe; that is a deliberate setting, so it is not logged. Any
+ * other failure, or an answer in a shape this code does not read, is logged
+ * at most once per 30 seconds. Either way the probe never reports a block it
  * did not see.
  */
 export async function checkElasticsearchWrites(): Promise<ElasticsearchWrites> {
@@ -602,9 +607,9 @@ function analysisVersionOf(mappings: estypes.MappingTypeMapping | undefined): nu
 
 /**
  * How an index built under older rules differs from a new one, one reason
- * each; empty for an index built under the current ones. The version covers
- * every such change; the properties named on top say what an old index does
- * wrong today.
+ * per difference; empty for an index built under the current rules. The
+ * version number covers every such change; the properties checked in
+ * addition say what an old index gets wrong today.
  */
 function legacyMappingReasons(mappings: estypes.MappingTypeMapping | undefined): string[] {
   const properties = mappings?.properties ?? {};
@@ -643,7 +648,7 @@ export async function warnOnLegacyMappings(folderPaths: string[] = getVideosFold
         );
       }
     } catch {
-      // ES down at boot: the warning is cosmetic, nothing to do here
+      // Elasticsearch down at boot: the warning is cosmetic, nothing to do here
     }
   }
 }

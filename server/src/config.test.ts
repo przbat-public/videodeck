@@ -293,8 +293,9 @@ describe('.env loading', () => {
   it('reads no .env when the app loads', async () => {
     // A test run imports the app from a working directory that may hold the
     // developer's own .env, and its values would steer the suite: the cluster
-    // URL, the RUN_* gates of the real-binary suites. Only the entry point
-    // loads the file.
+    // URL, and the RUN_* switches (RUN_ES_INTEGRATION, RUN_YTDLP_INTEGRATION)
+    // that turn on the suites against a real cluster and the real yt-dlp. Only
+    // the entry point loads the file.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'videodeck-dotenv-'));
     fs.writeFileSync(path.join(dir, '.env'), 'VIDEODECK_DOTENV_SENTINEL=from-dotenv\n');
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);

@@ -44,8 +44,9 @@ import { JSON_BODY_LIMIT_BYTES, MAX_QUEUE_VIDEOS } from './validation';
 // Each mock below names what it hides from these route tests and where the
 // real thing runs instead.
 
-// The disk: list.json reads, the atomic writer's temp file and rename, the
-// mount guard's stat. The deep suites (src/integration/ and the client
+// The disk: list.json reads, the atomic writer's temp file and rename, and the
+// stat of the mount guard (the check that a folder's drive is mounted). The
+// suites that run the real server in-process (src/integration/ and the client
 // journeys) send their requests to real temp folders.
 vi.mock('node:fs/promises');
 // The yt-dlp process the playlist fetch spawns (services/ytdlp.ts); the tests
@@ -66,8 +67,8 @@ vi.mock('../services/folderIndex');
 // How a collection folder builds its catalog from its index (collection.test.ts)
 vi.mock('../services/collection');
 // The cluster, which only the status route asks: which folders have an index
-// and whether it answers (elasticsearchService.test.ts, and the deep suites
-// over the fake cluster).
+// and whether it answers (elasticsearchService.test.ts, and the in-process
+// server suites over the fake Elasticsearch).
 vi.mock('../services/elasticsearchService', () => ({
   listCachedFolders: vi.fn(),
 }));
@@ -948,7 +949,8 @@ describe('folder router', () => {
     });
 
     it('lists again once the first listing has settled', async () => {
-      // Joining is not caching: the next click asks yt-dlp again
+      // Sharing a listing that is still running is not caching: the next click
+      // asks yt-dlp again
       mockedReadFolderConfig.mockResolvedValue({ channelUrl: 'https://www.youtube.com/@a' });
       fakeYtDlp('{"id":"v1","title":"One"}\n');
 
@@ -974,7 +976,7 @@ describe('folder router', () => {
       expect((await Promise.all(responses)).map((response) => response.status)).toEqual([200, 200]);
     });
 
-    it('answers 500 to every joined request when the listing fails, and the next one retries', async () => {
+    it('answers 500 to every request that shared a failed listing, and the next request retries', async () => {
       mockedReadFolderConfig.mockResolvedValue({ channelUrl: 'https://www.youtube.com/@a' });
       const held = heldYtDlp('');
       const responses: Array<ReturnType<typeof postPlaylist>> = [];
@@ -985,7 +987,8 @@ describe('folder router', () => {
         await vi.waitFor(() => expect(mockedReadFolderConfig).toHaveBeenCalledTimes(2));
         await flush();
 
-        // One process for both: without the join each request fails on its own
+        // One process for both: without the sharing, each request would run and
+        // fail a yt-dlp of its own
         expect(mockedSpawn).toHaveBeenCalledTimes(1);
       } finally {
         for (const proc of held) {
@@ -1028,8 +1031,9 @@ describe('folder router', () => {
     });
 
     it('refuses a channel URL that yt-dlp would read with another host', async () => {
-      // The WHATWG parser takes the backslash for a path separator and sees
-      // www.youtube.com; yt-dlp's urlsplit reads host 127.0.0.1, port 9200
+      // The WHATWG URL parser (Node's URL) takes the backslash for a path
+      // separator and sees www.youtube.com; yt-dlp's urlsplit reads host
+      // 127.0.0.1, port 9200
       mockedReadFolderConfig.mockResolvedValue({ channelUrl: 'https://www.youtube.com\\@127.0.0.1:9200' });
 
       const response = await request(app).post('/api/folder/download-playlist').send({ folderPath: FOLDER });
@@ -1474,7 +1478,7 @@ describe('folder router', () => {
       });
       expect(response.body.skipped).toEqual([{ videoId: 'iiiiiiiiiii', reason: 'not downloaded' }]);
       expect(at(spawnCalls, 0).args).toContain('--skip-download');
-      // Into the job's own staging directory, merged into the archive afterwards
+      // Into the job's own staging directory, merged into the archived files afterwards
       expect(at(spawnCalls, 0).args).toContainEqual(
         expect.stringMatching(/^\.videodeck-staging\/[\w-]+\/20240101_Old_Name\.%\(ext\)s$/),
       );
@@ -1591,8 +1595,9 @@ describe('folder router', () => {
 
   describe('repair endpoint', () => {
     it('refuses more videos than one request may carry, before walking them', async () => {
-      // The cap POST /api/folder/queue has: a body of bare numbers stays far
-      // under the body limit, and each of them used to be walked into a skip
+      // The same cap as POST /api/folder/queue. A body of bare numbers stays
+      // far under the body size limit, and the route used to walk each number
+      // and turn it into a skip entry
       mockedGetVideosFolderPaths.mockReturnValue([FOLDER]);
       const videos = Array.from({ length: MAX_QUEUE_VIDEOS + 1 }, () => 1);
 
@@ -1675,7 +1680,7 @@ describe('folder router', () => {
       });
     });
 
-    it('skips a video whose stem holds a $ rather than queueing a repair yt-dlp is refused', async () => {
+    it('skips a video whose stem holds a $ rather than queueing a repair whose yt-dlp call would be refused', async () => {
       mockedGetVideosFolderPaths.mockReturnValue([FOLDER]);
       mockedLoadIndex.mockResolvedValue({
         ...indexFile([]),
@@ -1733,8 +1738,8 @@ describe('folder router', () => {
     });
 
     it('downloads a video the folder does not hold, whatever archive.txt says', async () => {
-      // The archive is not consulted: a video whose files were deleted stays in
-      // it, so the app answers from the disk.
+      // archive.txt is not consulted: a video whose files were deleted stays
+      // in it, so the app answers from the disk.
       mockedGetVideosFolderPaths.mockReturnValue([FOLDER]);
       mockedLoadIndex.mockResolvedValue(indexFile([]));
 
@@ -1864,7 +1869,9 @@ describe('folder router', () => {
           .send({ folderPath: FOLDER, videoUrl: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' })
           .buffer(true)
           .parse(collectStream)
-          // Without the guard the stream waits for a job that never ends
+          // Without the route's folder-index check (findEntryByVideoId), the
+          // stream would wait for a job that never ends; the timeout fails
+          // the test instead of leaving it hanging
           .timeout({ response: 1000, deadline: 2000 }),
       );
 

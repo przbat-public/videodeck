@@ -89,6 +89,12 @@ vocabulary words, varied sentence length. The vendored metrics CLI
 (`scripts/humanizer/`, MIT) scores the docs in CI against a committed
 baseline: `pnpm run humanizer:gate`.
 
+**Plain words over shorthand.** Say what a problem or a behavior is instead
+of a review finding code, a plan step or a session nickname, and spell out
+an acronym where a reader first meets it. The repo's own terms (stem,
+sidecar files, staging directory, digest file and the rest) have one
+definition each, in the glossary at the end of `docs/DEVELOPMENT.md`.
+
 **UI follows the design contract** (`DESIGN.md`): tokens from
 `client/src/index.css` only, the shared primitives
 (`client/src/components/ui/`), dark-mode parity, a11y and i18n rules. The
@@ -161,27 +167,32 @@ Four working principles sit underneath the checklist:
 ## Security invariants (server)
 
 - **Host allowlist (inbound)**: `ALLOWED_HOSTS` (`server/src/config.ts`)
-  names the hosts the server answers to beyond loopback. The guard in
-  `server/src/app.ts` refuses any other `Host` header with a 403, which
-  stops DNS rebinding. The auth guard in `server/src/routes/http.ts` also
-  trusts a browser `Origin` on those hosts when the request carries no
-  `Sec-Fetch-Site`, after it has refused every request marked cross-site.
-  It counts an `X-Forwarded-Host` only for a name the Host guard accepts (a
-  trailing dot aside), so a proxy that rewrites `Host` cannot pass a
-  rebinding page's name on.
+  names the hosts the server answers to beyond loopback. The Host header
+  check in `server/src/app.ts` refuses any other `Host` with a 403. That
+  stops DNS rebinding, where a hostile site makes its own domain name
+  resolve to the server's address and then calls the API as if it were the
+  UI. The access check in `server/src/routes/http.ts` first refuses every
+  request whose `Sec-Fetch-Site` header says `cross-site`. On a request
+  without that header, it also trusts a browser `Origin` on the listed
+  hosts. It counts an `X-Forwarded-Host` only for a name the Host check
+  accepts, ignoring a trailing dot (`nas.local.` counts as `nas.local`), so
+  when a proxy rewrites `Host`, a rebinding site's name in
+  `X-Forwarded-Host` cannot make the server trust that site's `Origin`.
   The list has no say over where the server connects.
-- **No SSRF**: a user-supplied URL reaches yt-dlp only after the YouTube
-  checks in `shared/youtube.ts`, which also rebuild a channel URL from its
-  host and path, and the server never passes one to `fetch`, so internal and
-  loopback targets stay out of reach.
+- **No Server-Side Request Forgery (SSRF)**: a user-supplied URL reaches
+  yt-dlp only after the YouTube checks in `shared/youtube.ts`, which also
+  rebuild a channel URL from its host and path. The server never passes
+  such a URL to `fetch`, so internal and loopback targets stay out of reach.
 - **yt-dlp argument allowlist**: a folder config's `extraArgs` may only use
   the exact flag names in `ALLOWED_EXTRA_ARGS`
   (`server/src/services/folderConfig.ts`), each with a checked value shape,
-  and every download, update, repair and listing passes `--ignore-config`.
-  Never widen either without a test for the vector it reopens, and never
-  allowlist `--js-runtimes`, `--remote-components` or `--plugin-dirs`: the
-  deno sandbox for YouTube's challenges (`docs/DEPLOYMENT.md`) holds only
-  while yt-dlp runs its pinned runtime and bundled solver.
+  and every download, update, repair and channel listing passes
+  `--ignore-config`. Never widen either without a test for the attack it
+  would reopen, and never allowlist `--js-runtimes`, `--remote-components`
+  or `--plugin-dirs`. deno runs YouTube's JavaScript challenges with no
+  permissions (`docs/DEPLOYMENT.md`), and that sandbox holds only while
+  yt-dlp runs the pinned deno and the solver scripts that ship with
+  yt-dlp-ejs.
 - **Secrets**: only `server/.env` (git-ignored); never commit real values.
 
 ## Type safety
@@ -212,6 +223,20 @@ the REAL backend booted in-process by `test-infra` (fake Elasticsearch, mock
 OpenAI, fake yt-dlp, seeded temp folders). The only patch is a fetch rewrite.
 Playwright stays the thin mocked-API browser layer (`client/e2e/`).
 
+How each test layer reaches the server, and what stands in for the outside world:
+
+```mermaid
+flowchart LR
+  journeys[Client journeys] -->|fetch proxy to the server address| server[Real Express app in-process]
+  suites["Server suites in server/src/integration"] -->|supertest or a real socket| server
+  server --> es[Fake Elasticsearch]
+  server --> ai[Mock OpenAI server]
+  server --> ytdlp[Fake yt-dlp script]
+  server --> disk[Seeded temp folders]
+  e2e[Playwright end-to-end tests] --> mocked[API mocked in the browser]
+  realsuites[Opt-in suites against real services] --> real[A running Elasticsearch and the installed yt-dlp]
+```
+
 ## Gotchas
 
 - **pnpm lockfile**: one `pnpm-lock.yaml` for the workspace; install with
@@ -223,7 +248,7 @@ Playwright stays the thin mocked-API browser layer (`client/e2e/`).
   and `includes('pause')` matches the query string `?paused=0`.
 - **Styles in jsdom**: jest-dom's `toHaveStyle` compares against
   `getComputedStyle()`, and jsdom only has the CSS a test imports (both
-  client vitest configs set `css: true`). Component tests import none,
+  client vitest configs set `css: true`). Component tests import no CSS,
   `<App />` tests get `App.css` without the `index.css` tokens, and jsdom
   does no layout. Assert what the component renders, and check
   stylesheet-driven styles in Playwright (`client/e2e/`).
@@ -235,9 +260,10 @@ Playwright stays the thin mocked-API browser layer (`client/e2e/`).
   by hand, together, as one change.
 - **vitest and jest-dom majors move together**: jest-dom adds its matchers to
   vitest's `Assertion` type and supports one vitest major at a time (jest-dom
-  8 needs vitest 5), a peer range pnpm does not enforce. When the two drift,
-  `client/src/test/matcherTypes.test.ts` fails `pnpm run typecheck`, because
-  skipLibCheck hides the clash everywhere else.
+  8 needs vitest 5), and pnpm does not enforce that peer dependency range.
+  When their majors drift apart, `client/src/test/matcherTypes.test.ts`
+  fails `pnpm run typecheck`, because skipLibCheck hides the clash
+  everywhere else.
 - **vitest + the shared test infra**: `@videodeck/test-infra/*` and
   `@videodeck/shared/*` resolve through the pnpm workspace symlinks and each
   package's `exports` (no tsconfig paths or vite aliases; the

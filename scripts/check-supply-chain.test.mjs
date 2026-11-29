@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 // Release age: pnpm keeps a freshly published version out of the lockfile for
 // `minimumReleaseAge` minutes, which is the window in which most hijacked
 // releases get caught and pulled. pnpm 12 ships a 1440-minute default but
-// keeps it lenient: what it cannot satisfy it quietly excludes. A value
-// written in pnpm-workspace.yaml is strict, which is the point of writing it.
+// keeps it lenient: a package that no version old enough can satisfy
+// quietly skips the check. A value written in pnpm-workspace.yaml is strict,
+// so pnpm fails the install instead, which is the point of writing it.
 // Dependabot then has to wait at least as long, or every fresh bump it opens
 // fails the strict install in CI.
 //
@@ -25,8 +26,8 @@ import { fileURLToPath } from 'node:url';
 // releases.
 //
 // Parsed with regular expressions instead of a YAML dependency, like the
-// compose check: the files are ours and the shapes below are the only ones
-// the gate accepts.
+// compose file in check-compose.test.mjs: this repo writes these files, and
+// the shapes below are the only ones this check accepts.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (/** @type {string[]} */ ...parts) => readFileSync(path.join(ROOT, ...parts), 'utf8');
 const WORKSPACE = read('pnpm-workspace.yaml');

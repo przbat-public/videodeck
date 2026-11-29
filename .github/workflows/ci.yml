@@ -139,10 +139,10 @@ jobs:
 
   # Runs on every pull request on purpose, like the lint job. A matrix job
   # expands its name only when it runs, so a skipped one reports the raw
-  # `Unit tests (${{ matrix.package }})` and the three names the ruleset
-  # requires never appear. The suites are the cheapest of the heavy jobs, and
-  # they are worth this: a documentation-only pull request has to report every
-  # required check, or it stays blocked.
+  # `Unit tests (${{ matrix.package }})` instead of its three real names,
+  # which the ruleset on main required until `CI ok` replaced them. The
+  # suites are the cheapest of the heavy jobs, so they still run on a
+  # documentation-only pull request.
   unit-tests:
     name: Unit tests (${{ matrix.package }})
     runs-on: ubuntu-latest
@@ -211,9 +211,10 @@ jobs:
         run: pnpm run test:coverage
 
   integration:
-    # The name predates the real yt-dlp below and stays on purpose: GitHub
-    # matches a required status check by name, so a rename would have to land
-    # in the ruleset too.
+    # The name still says "fake yt-dlp", although the job now installs the
+    # real yt-dlp below. The ruleset on main no longer lists this check by
+    # name: it requires `CI ok`, which waits for this job by its id, so a
+    # rename would not touch the ruleset.
     name: Server integration (fake yt-dlp + Elasticsearch)
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -240,17 +241,21 @@ jobs:
           # would let a later build step push with it.
           persist-credentials: false
       - uses: ./.github/actions/pnpm-setup
-      # The yt-dlp the Docker image ships: the version and the extras
-      # server/Dockerfile pins, so the impersonate case finds curl_cffi as the
-      # image does. `yt-dlp --version` fails the step at once if pipx did not
+      # The same yt-dlp the server Docker image ships: the version and the pip
+      # extras (optional dependency sets) that server/Dockerfile pins. The test
+      # case that passes --impersonate chrome then finds curl_cffi, as it would
+      # in the image. `yt-dlp --version` fails the step at once if pipx did not
       # put the binary on PATH.
       - name: Install the pinned yt-dlp
         run: pipx install "yt-dlp[$(sed -n 's/^ARG YTDLP_EXTRAS=//p' server/Dockerfile)]==$(sed -n 's/^ARG YTDLP_VERSION=//p' server/Dockerfile)" && yt-dlp --version
-      # The yt-dlp suite checks the argument templates against that binary,
-      # offline: every case targets a string that is not a URL. The
-      # Elasticsearch suite runs against the service container above. Nothing
-      # is skipped on CI. The deep server suites keep the fake yt-dlp in
-      # scripts/fake-bin, which they reach through YTDLP_PATH.
+      # The yt-dlp suite hands that binary the argument lists the download
+      # queue builds (the argument templates) and checks that yt-dlp accepts
+      # each one. It needs no network: every case targets a string that is
+      # not a URL, and yt-dlp validates the whole command line before it looks
+      # at the target. The Elasticsearch suite runs against the service
+      # container above. Nothing is skipped on CI. The other server tests,
+      # which boot the whole app in-process through test-infra, keep the fake
+      # yt-dlp in scripts/fake-bin; YTDLP_PATH points them at it.
       - name: Run server integration suites
         working-directory: server
         env:
@@ -301,9 +306,11 @@ jobs:
           # The token is not needed after the clone; leaving it in .git/config
           # would let a later build step push with it.
           persist-credentials: false
-      # scripts/check-compose.test.mjs reads the compose file by indentation.
-      # Compose is the parser that counts, so it gets the last word on whether
-      # every service caps its log.
+      # scripts/check-compose.test.mjs reads docker-compose.yml by its
+      # indentation, without a YAML parser. Docker Compose's own parser is the
+      # one that runs the stack, so it gets the last word: the resolved file
+      # must hold three services, each with a json-file log capped by
+      # max-size and max-file.
       - name: Check the compose file
         run: |
           docker compose config --format json > /tmp/compose.json
@@ -322,18 +329,20 @@ jobs:
           # yt-dlp, so a base-image bump that breaks either is caught here.
           test "$(docker run --rm videodeck-server:ci id -u)" = "1000"
           docker run --rm videodeck-server:ci yt-dlp --version
-          # yt-dlp carries what the folder options ask of it: curl_cffi for
-          # `impersonate: true`, yt-dlp-ejs and a JavaScript runtime for the
-          # challenges YouTube sets. No network needed: -v lists the libraries
-          # and runtimes it found and stops at the missing URL, while a missing
-          # curl_cffi stops it earlier, with a traceback.
+          # The image's yt-dlp must carry curl_cffi for a folder whose
+          # config.json sets `impersonate: true`, and yt-dlp-ejs plus a
+          # JavaScript runtime (deno) for the JavaScript challenges YouTube sets
+          # before it serves a video. No network needed: with -v, yt-dlp lists
+          # the libraries and runtimes it found, then stops because no URL was
+          # given. Without curl_cffi it stops earlier, with a Python traceback.
           out=$(docker run --rm --network none videodeck-server:ci yt-dlp --ignore-config --impersonate chrome -v 2>&1 || true)
           grep -q 'You must provide at least one URL' <<<"$out" || { echo "::error::yt-dlp cannot impersonate chrome, curl_cffi is missing"; echo "$out"; exit 1; }
           grep -q 'yt_dlp_ejs-' <<<"$out" || { echo "::error::yt-dlp-ejs is missing, so YouTube challenges go unsolved"; echo "$out"; exit 1; }
           grep -q 'JS runtimes: deno-' <<<"$out" || { echo "::error::yt-dlp finds no JavaScript runtime"; echo "$out"; exit 1; }
-          # The runtime install is the server's production closure: express is
-          # in it, the client's packages and the test tooling are not. The
-          # negative check is an if: bash -e never stops on a `!` command.
+          # The image installs only the server's production dependencies and
+          # what they depend on: express is there, the client's packages and the
+          # test tooling are not. The absence check is an `if`, because under
+          # `bash -e` a failing `! grep` would not stop the script.
           docker run --rm videodeck-server:ci ls /app/node_modules/.pnpm > /tmp/server-packages.txt
           grep -q '^express@' /tmp/server-packages.txt
           if grep -E '^(react|react-dom|lucide-react|i18next|typescript|supertest)@' /tmp/server-packages.txt; then
@@ -363,17 +372,18 @@ jobs:
           grep -q '"elasticsearch":"down"' /tmp/health.json
           # The token is enforced inside the image, not only in the tests
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8091/api/health)" = "401"
-          # Docker's own probe, run inside the container. It asks the liveness
-          # path, which answers while Elasticsearch is down, so the container
-          # turns healthy here too.
+          # The image's HEALTHCHECK, which Docker runs inside the container. It
+          # asks /health/live, the liveness path, which answers while
+          # Elasticsearch is down, so the container turns healthy here even
+          # without a cluster.
           for _ in $(seq 1 30); do
             health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' server)
             [ "$health" = "healthy" ] && break
             sleep 2
           done
           test "$health" = "healthy" || { echo "::error::the server container reports health '$health'"; exit 1; }
-          # The same probe where nothing listens has to fail, or "healthy"
-          # above proves nothing
+          # The same probe, run in a container where no server listens, has to
+          # fail, or the "healthy" above proves nothing
           probe=$(docker inspect -f '{{index .Config.Healthcheck.Test 3}}' videodeck-server:ci)
           if docker run --rm --network none --entrypoint node videodeck-server:ci -e "$probe"; then
             echo "::error::the server probe passed with no server listening"
@@ -390,8 +400,9 @@ jobs:
             sleep 1
           done
           grep -q '<div id="root">' /tmp/index.html
-          # No other site may frame the pages: inside a frame the UI's requests
-          # carry its own Origin, and nothing on the server tells them apart
+          # No other site may show the pages in a frame. Inside a frame the UI's
+          # requests still carry the UI's own Origin, so the server cannot tell
+          # a click that a hostile page tricked the user into from a real one
           for page in / /download; do
             headers=$(curl -sI "http://127.0.0.1:8092${page}")
             grep -qi "^content-security-policy: frame-ancestors 'none'" <<<"$headers" || { echo "::error::${page} lacks frame-ancestors 'none'"; echo "$headers"; exit 1; }
@@ -407,17 +418,21 @@ jobs:
           done
           test "$code" = "503"
           grep -q '"elasticsearch":"down"' /tmp/proxied.json
-          # helmet already sends X-Frame-Options on /api answers; nginx adds none
+          # helmet, the server's security-header middleware, already sends
+          # X-Frame-Options on /api answers, so nginx must not add a second one
           test "$(curl -sI http://127.0.0.1:8092/api/health | grep -ci '^x-frame-options:')" = "1"
-          # curl sends no Sec-Fetch-Site, as a browser does on a plain-HTTP LAN
-          # address (to loopback it sends one), so the server judges a write by
-          # its Origin: the UI's own address, which nginx forwards as
-          # X-Forwarded-Host, passes; a foreign page does not, token or no token.
+          # curl sends no Sec-Fetch-Site header. Neither does a browser talking
+          # to a plain-HTTP address on the local network (LAN); to a loopback
+          # address it does send one. Without the header the server decides on
+          # a write by its Origin header. The UI's own address, which nginx
+          # forwards as X-Forwarded-Host, passes. A foreign page gets 403, even
+          # though nginx adds the API token to every request it proxies.
           # Nothing sets ALLOWED_HOSTS here.
           test "$(curl -s -o /dev/null -w '%{http_code}' --data '' -H 'Origin: http://evil.example' 'http://127.0.0.1:8092/api/folder/queue/pause?paused=0')" = "403"
           test "$(curl -s -o /dev/null -w '%{http_code}' --data '' -H 'Origin: http://127.0.0.1:8092' 'http://127.0.0.1:8092/api/folder/queue/pause?paused=0')" = "200"
-          # nginx answers its own probe, so the UI turns healthy whatever the
-          # server's state, and the probe fails where nginx is not running
+          # nginx answers the client image's HEALTHCHECK by itself, so the UI
+          # container turns healthy whatever state the server is in. The same
+          # probe has to fail in a container where nginx is not running.
           for _ in $(seq 1 30); do
             health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' client)
             [ "$health" = "healthy" ] && break
@@ -429,10 +444,10 @@ jobs:
             echo "::error::the client probe passed with nginx not running"
             exit 1
           fi
-          # nginx logs the page but neither the API nor the probes: the server
-          # writes a line for each API request already, and nginx's line would
-          # add the query string. stdout only, which is the access log; the
-          # error log goes to stderr.
+          # nginx logs requests for the page, but not API requests or health
+          # probes: the server writes a line for each API request already, and
+          # nginx's line would add the query string. Only stdout is read here:
+          # it carries the access log, and the error log goes to stderr.
           docker logs client > /tmp/client-access.log 2>/dev/null
           grep -q '"GET / HTTP/1.1" 200' /tmp/client-access.log
           if grep -E 'GET /(api/|health/live)' /tmp/client-access.log; then
@@ -444,7 +459,8 @@ jobs:
         run: |
           docker logs server || true
           docker logs client || true
-          # The last probe answers, for a container that never turned healthy
+          # The latest health probe results, for a container that never
+          # turned healthy
           docker inspect -f '{{.Name}} {{json .State.Health}}' server client || true
 
   e2e:
@@ -516,15 +532,19 @@ jobs:
           path: client/playwright-report/
           retention-days: 14
 
-  # The check the ruleset needs for this workflow. Required checks are listed
-  # by name, and GitHub counts a skipped job as a pass: a job added here gated
-  # nothing until the ruleset was edited too, and a failed `changes` job
-  # skipped every job behind it, so a pull request whose pipeline never ran
-  # could still merge. This job runs whatever happened and fails unless every
-  # job passed, or was skipped because the change touched documentation only.
-  # It covers this workflow alone: dependency-review and CodeQL run in their
-  # own workflows, `needs` cannot reach them, and they stay required by name.
-  # scripts/check-ci-gate.test.mjs keeps `needs` in step with the jobs above.
+  # The one check of this workflow that the ruleset on main needs to require.
+  # The ruleset lists required checks by name, and GitHub counts a skipped job
+  # as a pass. Before this job, two gaps followed from that. A job added to
+  # this file blocked nothing until someone also added its name to the
+  # ruleset. And when the `changes` job failed, every job that needs it was
+  # skipped, so a pull request could still merge after only `lint` and the
+  # unit tests had run.
+  # This job runs whatever happened, and it fails unless every job passed or
+  # was skipped because the change touched documentation only. It covers
+  # this workflow alone: dependency-review and CodeQL run in their own
+  # workflows, `needs` cannot point at them, and the ruleset still requires
+  # them by name. scripts/check-ci-gate.test.mjs keeps `needs` in step with
+  # the jobs above.
   ci-ok:
     name: CI ok
     if: always()

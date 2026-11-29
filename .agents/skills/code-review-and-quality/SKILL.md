@@ -82,9 +82,10 @@ Adding a dependency is a liability. First ask whether the existing stack
 covers it, check its size, maintenance, vulnerabilities (`pnpm audit`) and
 license. Upgrades: one dependency per change, read the changelog not just
 the version number, review the `pnpm-lock.yaml` diff, let the test suites
-decide. The holds live in `.github/dependabot.yml` and `CONTRIBUTING.md`:
-`typescript` and `@types/node` majors, and every `jsdom` release below a
-major.
+decide. Some updates are held back on purpose: `.github/dependabot.yml`
+tells Dependabot to skip them, and `CONTRIBUTING.md` explains each one.
+Today that means new major versions of `typescript` and `@types/node`, and
+every minor or patch release of `jsdom`.
 
 ## Dead code hygiene
 

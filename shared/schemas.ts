@@ -47,10 +47,11 @@ export const HealthResponseSchema = z.object({
    */
   revision: z.number().int().nonnegative(),
   /**
-   * Present while Elasticsearch answers but refuses writes: a block at the
-   * write level on the cluster or on a library index, the kind a nearly full
-   * disk puts there. Search keeps working and new videos do not reach it.
-   * Absent when writes are taken, and when the cluster does not say.
+   * Present while Elasticsearch answers but refuses writes, because a write
+   * block is set on the cluster or on a library index. Elasticsearch sets
+   * such a block itself when its disk is nearly full. Search keeps working,
+   * but new videos do not get indexed. Absent when writes are accepted, and
+   * when the cluster does not report its blocks.
    */
   writes: z.literal('refused').optional(),
 });
@@ -224,8 +225,9 @@ export const CommentsResponseSchema = z.object({
 });
 
 /**
- * A summary as the POST answers it, and as the GET answers a stored one.
- * `truncated` is present, and true, when the subtitle text was cut to fit the
+ * A summary as POST /api/videos/:identifier/summary returns it, and as the
+ * GET of the same path returns a stored one. `truncated` is present, and
+ * true, when the subtitle text was cut to fit the
  * model's input budget. A POST also sets it on an answer the model cut off at
  * its output limit, which is returned but never stored.
  */
@@ -236,9 +238,10 @@ export const VideoSummaryReadySchema = z.object({
 });
 
 /**
- * GET /api/videos/:identifier/summary. The GET only reads and never calls a
- * provider: it answers the stored summary, or `none` with `canGenerate`,
- * whether a POST could make one now (a provider is configured).
+ * The answer of GET /api/videos/:identifier/summary. The GET only reads and
+ * never calls an AI provider: it returns the stored summary, or `none` with
+ * `canGenerate`, which says whether a POST could make a summary now (whether
+ * an AI provider is configured).
  */
 export const VideoSummaryResponseSchema = z.discriminatedUnion('status', [
   VideoSummaryReadySchema,
@@ -257,11 +260,11 @@ export const ReindexStatusSchema = z.object({
   indexed: z.number(),
   /** Videos left out because their files could not be read: no media file, or an unreadable info.json */
   skipped: z.number(),
-  /** Documents Elasticsearch refused one at a time, while the rest of their batch was written */
+  /** Documents Elasticsearch refused individually inside a bulk request, while the rest of their batch was written */
   rejected: z.number(),
-  /** The first 20 failure messages, a folder's or the whole run's */
+  /** The first 20 failure messages, each about one folder or about the whole run */
   errors: z.array(z.string()),
-  /** Every folder that failed, including those past the 20 messages `errors` keeps */
+  /** How many folders failed, including those beyond the 20 messages `errors` keeps */
   folderErrors: z.number(),
   lastError: z.string().optional(),
 });

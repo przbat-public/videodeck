@@ -3,9 +3,10 @@
  * for throttling and network hiccups — waiting it out for these errors only
  * wastes minutes per video.
  *
- * Detected from the job log, and only from yt-dlp's error lines: report_error
- * prefixes every one with `ERROR:` (and sets exit code 1, even under our
- * `-i`). A file name reaches the log through the Destination and Merger lines,
+ * Detected from the job log, and only from yt-dlp's error lines: its
+ * report_error function prefixes every one with `ERROR:` (and sets exit code
+ * 1, even under our `-i`). A file name reaches the log through the
+ * Destination and Merger lines,
  * and yt-dlp prints notices for videos it can still download ("This video is
  * age-restricted; some formats may be missing"), so matching any line turned
  * successful runs into failures. A reason about the video itself is read
@@ -75,9 +76,10 @@ const PERMANENT_FAILURES: readonly PermanentFailure[] = [
   {
     // yt-dlp 2026.8.19 raises YouTube's own subreason: "ERROR: [youtube] xyz:
     // The uploader has not made this video available in your country", then
-    // a VPN hint. The older "Video unavailable. This video is not available in
-    // your country" stays covered, and yt-dlp's generic geo message ("not
-    // available from your location due to geo restriction") is newly covered.
+    // a hint to use a virtual private network (VPN). The older "Video
+    // unavailable. This video is not available in your country" stays
+    // covered, and yt-dlp's generic geo message ("not available from your
+    // location due to geo restriction") is newly covered.
     pattern:
       /not available in your country|has not made this video available in your country|not available from your location/i,
     code: 'geo-restricted',
@@ -85,8 +87,9 @@ const PERMANENT_FAILURES: readonly PermanentFailure[] = [
     scope: 'video',
   },
   {
-    // YouTube's bot wall: retrying with the same IP/UA never helps. YouTube
-    // writes the apostrophe as U+2019 and yt-dlp passes it through as sent.
+    // YouTube's bot wall: retrying with the same IP address and user agent
+    // never helps. YouTube writes the apostrophe as U+2019 and yt-dlp passes
+    // it through as sent.
     pattern: /Sign in to confirm you['’]re not a bot/i,
     code: 'bot-wall',
     description: 'YouTube is asking for a sign-in (bot wall) — retrying will not help',

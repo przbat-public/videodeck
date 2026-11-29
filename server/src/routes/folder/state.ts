@@ -336,8 +336,9 @@ export function createRepairHandler(queue: DownloadQueueLike): RouteHandler<NoPa
       res.status(400).json({ error: 'videos must be a non-empty array' });
       return;
     }
-    // Before any element is walked: a body of tiny invalid entries would
-    // otherwise cost one skip each, far under the body limit
+    // Checked before any element is read: otherwise a body of many tiny
+    // invalid entries would cost one skipped entry each, while staying far
+    // under the body size limit
     if (rawVideos.length > MAX_QUEUE_VIDEOS) {
       res.status(400).json({ error: `videos must hold at most ${MAX_QUEUE_VIDEOS} entries` });
       return;

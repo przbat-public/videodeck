@@ -9,15 +9,17 @@ import { watchDirectoriesFor } from './libraryScan';
  * Noticing that the library moved, and asking for a new scan when it did.
  *
  * One watcher per process, created by `libraryState.ts` and re-armed every time
- * it publishes. Each handle is a plain watch on one directory whose entries
- * decide the folder list (watchDirectoriesFor in libraryScan.ts): the volume
- * directory a glob starts from, every drive a glob level matches below it, the
- * parent of a literal root, or the longest existing ancestor of one of those
- * while its drive is away. No channel folder is watched, so a running download
- * raises no event, and every event is debounced into a single reconcile.
- * Whether the platform delivers anything at all is not assumed, which is what
- * the backstop timer is for; it also catches a directory that becomes a
- * channel folder after it appeared, which no watched directory announces.
+ * it publishes. Each handle is a plain (non-recursive) watch on one directory
+ * whose entries decide the folder list (watchDirectoriesFor in
+ * libraryScan.ts): the volume directory a glob starts from, every drive a
+ * glob level matches below it, the parent of a literal root, or the longest
+ * existing ancestor of one of those while its drive is not mounted. No
+ * channel folder is watched, so a running download raises no event, and
+ * every event is debounced into a single rescan of the library (a
+ * reconcile). Whether the platform delivers anything at all is not assumed,
+ * which is what the backstop timer is for: it rescans every minute, and it
+ * also catches a directory that becomes a channel folder after it appeared,
+ * which no watched directory announces.
  *
  * Nothing here reads the snapshot: the caller hands over the roots to watch and
  * the function to call when something moved, which keeps this module free of a
@@ -31,7 +33,7 @@ export interface LibraryWatchHandle {
 
 /** Injectable collaborators: tests never depend on inotify or on a real clock */
 export interface LibraryWatchDeps {
-  /** Defaults to a plain `fs.watch(dir, onChange)`, which hears the entries of `dir` only */
+  /** Defaults to a plain `fs.watch(dir, onChange)`, which reports changes to the entries of `dir` only */
   readonly watch?: (dir: string, onChange: () => void) => LibraryWatchHandle;
   readonly debounceMs?: number;
   readonly backstopMs?: number;
@@ -76,12 +78,14 @@ function reportWatchError(target: string, error: unknown): void {
 }
 
 /**
- * The real watcher, plain on purpose. A recursive one covered a whole drive
- * from one handle, but it also heard every write of a running download, and
- * off macOS Node builds it from one watch per file and lists the directory
- * again, on the main thread, for every event in it: a channel folder with tens
- * of thousands of files paid that on each write. Each directory that decides
- * the list gets a handle of its own instead (watchTargets).
+ * The real watcher, deliberately not recursive. A recursive watch covered a
+ * whole drive from one handle, but it also reported every write of a running
+ * download. On Linux, and any other platform but macOS and Windows, Node
+ * builds a recursive watch from one watch per file and lists the directory
+ * again, on the main thread, for every event in it, so a channel folder with
+ * tens of thousands of files paid that cost on each write. Instead, each
+ * directory that decides the folder list gets a handle of its own
+ * (watchTargets).
  */
 function defaultWatch(dir: string, onChange: () => void): LibraryWatchHandle {
   const watcher = fs.watch(dir, () => onChange());
@@ -98,8 +102,8 @@ function defaultWatch(dir: string, onChange: () => void): LibraryWatchHandle {
 /**
  * Directories worth watching for one set of roots: every directory whose
  * entries decide what one of them resolves to, once each. A glob over a volume
- * path watches that volume and each drive on it, and a root whose drive is away
- * watches the parent that is still there.
+ * path watches that volume and each drive on it, and a root whose drive is not
+ * mounted watches the parent that is still there.
  */
 function watchTargets(roots: readonly string[]): string[] {
   const targets = new Set<string>();

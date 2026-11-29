@@ -29,8 +29,10 @@ export function normalizeFolderPath(value: string): string {
  *
  * It hands back the configured entry, never the argument: the two strings are
  * equal, but only the configured one is provably free of request or index
- * data, which is what lets CodeQL js/path-injection treat this check as the
- * sanitizer it is. Callers build every later path from the return value. The
+ * data. That is what lets CodeQL, the code scanner in
+ * .github/workflows/codeql.yml, accept this check as the one that makes a path
+ * safe for its path-injection rule (js/path-injection). Callers build every
+ * later path from the return value. The
  * folder routes (routes/folder/guards.ts), the file route
  * (routes/videos/files.ts) and the single-video lookup
  * (services/elasticsearch/search.ts) all decide through it.
@@ -52,10 +54,10 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 /**
- * Where a missing folder that is a link leads, or null when it is no link.
- * readlink only answers for a link, and the folder is missing, so a link here
- * is one left pointing nowhere. A trailing slash would make readlink follow
- * the link, so it goes first.
+ * Where a missing folder that is a symbolic link points, or null when it is
+ * not a link. readlink only answers for a link, and the folder is missing, so
+ * a link here is a dangling one that points nowhere. A trailing slash would
+ * make readlink follow the link, so the slash is removed first.
  */
 async function danglingLinkTarget(folderPath: string): Promise<string | null> {
   const link = folderPath.replace(/\/+$/, '') || folderPath;
@@ -75,7 +77,7 @@ async function isEmptyDirectory(target: string): Promise<boolean> {
   }
 }
 
-/** What a missing folder looks like: the line that says so, and where a glob that waits for it would start */
+/** What is known about a missing folder: its message line, and where a glob that waits for it would start */
 interface MissingFolder {
   line: string;
   globParent: string;
@@ -83,13 +85,15 @@ interface MissingFolder {
 }
 
 /**
- * The line for a folder that does not exist. The parent tells the usual
- * causes apart: an empty parent is how a Linux mount point (an fstab entry, a
- * Docker bind target) looks without its drive, though it may be a typo on a
- * drive that holds nothing else; a parent with entries points at a typo in
- * the last segment; and a parent that is missing as well at a drive that is
- * not mounted. A link left pointing nowhere is read the same way, by the
- * parent of its target, and the glob for it starts there: a glob segment
+ * The message line for a folder that does not exist. The parent directory
+ * tells the usual causes apart:
+ * - an empty parent is how a Linux mount point (an fstab entry, a Docker bind
+ *   mount target) looks without its drive, though it may also be a typo on a
+ *   drive that holds nothing else;
+ * - a parent with entries points at a typo in the last path segment;
+ * - a parent that is missing as well points at a drive that is not mounted.
+ * A dangling link (one that points nowhere) is judged the same way, by the
+ * parent of its target, and the suggested glob starts there: a glob segment
  * matches real directories only, never a link.
  */
 async function describeMissingFolder(folderPath: string): Promise<MissingFolder> {
@@ -133,7 +137,8 @@ async function describeMissingFolder(folderPath: string): Promise<MissingFolder>
  * exist. A glob that matches nothing warns only when no other entry matches
  * either (libraryState.ts), so the line promises no more. The glob in it is
  * built from the first missing folder and offered as an example, not as a
- * fix: it matches the sibling channel folders as well.
+ * fix: it also matches the other channel folders in the same parent
+ * directory.
  */
 async function describeMissingFolders(missing: readonly string[]): Promise<string[]> {
   const [first] = missing;

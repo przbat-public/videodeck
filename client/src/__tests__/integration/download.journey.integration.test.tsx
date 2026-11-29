@@ -160,7 +160,8 @@ describe('download journey — pause, enqueue, resume, drain, search', () => {
     await within(section).findByRole('progressbar', undefined, { timeout: 15_000 });
     expect(within(section).queryByText(/^download\s+\d/)).toBeNull();
     await waitFor(() => expect(within(section).queryAllByText('Pobrano')).toHaveLength(2), { timeout: 30_000 });
-    // The name ends in the id, and the fake's title already holds it
+    // The file name ends in the video id, and the title the fake yt-dlp gives
+    // a video ("Fake video <id>") already contains that id
     expect(existsSync(`${folderPath}/20260101_Fake video aaaaaaaaaaa_aaaaaaaaaaa.mp4`)).toBe(true);
     expect(existsSync(`${folderPath}/20260101_Fake video bbbbbbbbbbb_bbbbbbbbbbb.info.json`)).toBe(true);
     const archive = await readFile(`${folderPath}/archive.txt`, 'utf-8');

@@ -54,12 +54,14 @@ function readDownloadVideoRequest<Res>(
 }
 
 /**
- * The folder side of a valid request: allowed, on a drive that is there, and
- * present. Sends the error response and returns false when a check fails.
+ * Gets the folder of a valid request ready: it must be on the allowed list
+ * and on a mounted drive, and it is created when it does not exist yet. Sends
+ * the error response and returns false when a check fails.
  */
 async function prepareFolder<Res>(folderPath: string, res: Response<Res | ApiError>): Promise<boolean> {
   // requireAllowedFolder already authorizes the folder; re-assert inline
-  // so the guard sits on the same code path as the file operations below.
+  // so the allow-list check sits on the same code path as the file
+  // operations below.
   const allowedFolders = getVideosFolderPaths().map(normalizeFolderPath);
   if (!allowedFolders.includes(folderPath)) {
     logger.warn(`Rejected folderPath not in the allowed list: ${folderPath}`);
@@ -87,9 +89,10 @@ export function createDownloadVideo(queue: DownloadQueueLike): RouteHandler<NoPa
       }
       // The rule the queue route applies: a video the folder index holds is
       // not downloaded again. The extension cannot tell a downloaded video
-      // from a new one, and archive.txt is not the disk: a video whose line
-      // went missing would be fetched again, under a second file name now
-      // that names end in the id.
+      // from a new one, and archive.txt does not always match the disk. A
+      // video whose archive.txt line went missing would be fetched again, and
+      // saved under a second file name, because new download names end in
+      // the video id and older ones do not.
       if (await findEntryByVideoId(request.folderPath, request.videoId)) {
         streamAlreadyDownloaded(res);
         return;

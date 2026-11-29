@@ -16,8 +16,9 @@ import {
 
 /**
  * The folder state and archive reconcile routes over real temp folders: the
- * real folder index, the real archive.txt and the real mount guard. Nothing
- * here mocks a server module, and every archive check reads the file back, so
+ * real folder index, the real archive.txt and the real mount guard (the check
+ * that refuses a folder whose drive is not mounted). Nothing here mocks a
+ * server module, and every archive check reads the file back, so
  * a route that answers right while the disk says otherwise fails here.
  *
  * The environment is shared by the whole file: each test seeds a folder
@@ -63,7 +64,7 @@ describe('folder state over real folders', () => {
         id: 'aaaaaaaaaaa',
         downloadState: {
           files: { video: true, thumbnail: true, description: true, subLangs: ['en'], comments: true },
-          // The Polish subtitle is the gap, which is what the console reports
+          // The Polish subtitle is the gap, which is what the channel console (/download) reports
           missing: ['pl'],
         },
       });

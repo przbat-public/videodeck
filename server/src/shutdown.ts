@@ -15,8 +15,9 @@ export interface ShutdownOptions {
   stopLibraryWatch?: () => void;
   exit?: (code: number) => void;
   /**
-   * Kills the job processes synchronously on any process exit, the ones the
-   * graceful path never sees included (an uncaught error, a process.exit)
+   * Kills the job processes synchronously on any process exit, including the
+   * exits the graceful shutdown never handles (an uncaught error, a direct
+   * process.exit call)
    */
   killProcessesNow?: () => void;
   /** How long to wait for open connections before forcing an exit */
