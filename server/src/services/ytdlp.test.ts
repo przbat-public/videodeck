@@ -119,11 +119,39 @@ describe('buildYtDlpArgs', () => {
     expect(args).toContain('--skip-download');
     expect(args).toContain('--write-subs');
     expect(args).toContain('--write-auto-subs');
-    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,en');
+    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,pl-orig,en,en-orig');
     expect(args[args.indexOf('-o') + 1]).toBe('./20260101_A_Video.%(ext)s');
     expect(args.some((arg) => arg.includes('archive'))).toBe(false);
     expect(args).not.toContain('-f');
     expect(args).not.toContain('--merge-output-format');
+  });
+
+  it('asks for the original-language captions of every plain language code, for every job type', () => {
+    // A video YouTube dubs automatically has one caption track per audio
+    // language. yt-dlp lists the original one as `<lang>-orig`, and its plain
+    // `<lang>` can be a translation from a dubbed track, which YouTube answers
+    // with HTTP 429 (Too Many Requests)
+    const cases: Array<[string[], string]> = [
+      [['en'], 'en,en-orig'],
+      [['pl', 'en'], 'pl,pl-orig,en,en-orig'],
+      // An exclusion removes what the selectors before it matched, so the order stays
+      [['en', '-live_chat'], 'en,en-orig,-live_chat'],
+      [['all'], 'all'],
+      [['en.*'], 'en.*'],
+      [['en-orig'], 'en-orig'],
+      [['en', 'en-orig'], 'en,en-orig'],
+    ];
+    const jobTypes = [
+      { type: 'download' as const },
+      { type: 'update' as const, baseName: '20260101_A_Video' },
+      { type: 'repair' as const, baseName: '20260101_A_Video' },
+    ];
+    for (const [subLangs, expected] of cases) {
+      for (const jobType of jobTypes) {
+        const args = buildYtDlpArgs({ ...job, ...jobType, options: { ...DEFAULT_DOWNLOAD_OPTIONS, subLangs } });
+        expect(args[args.indexOf('--sub-lang') + 1], `${jobType.type} of ${subLangs.join(',')}`).toBe(expected);
+      }
+    }
   });
 
   it('keeps every file already on disk for a sidecar repair', () => {

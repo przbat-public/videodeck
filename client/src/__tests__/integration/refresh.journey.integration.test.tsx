@@ -132,7 +132,9 @@ describe('refresh journey: the metadata of a video already downloaded', () => {
   it('keeps a subtitle an update could not fetch again', async () => {
     const folderPath = await seed('channel-subtitle-throttled');
     const english = await readFile(`${folderPath}/${STEM}.en.vtt`, 'utf-8');
-    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'en';
+    // Both English tracks: the server also asks for the original-language
+    // captions (en-orig), which would otherwise stand in for the refused en
+    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'en,en-orig';
 
     await update(folderPath);
 

@@ -159,7 +159,9 @@ describe('repair journey — a video that never got its Polish subtitles', () =>
       incompleteVideoFiles(VIDEO_ID, 'Fake incomplete video'),
     );
     env.setFolders('channel-ratelimited');
-    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'pl';
+    // Both Polish tracks: the repair also asks for the original-language
+    // captions (pl-orig), which would otherwise fill the gap
+    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'pl,pl-orig';
 
     const repair = await fetch('/api/folder/repair', {
       method: 'POST',
@@ -188,7 +190,7 @@ describe('repair journey — a video that never got its Polish subtitles', () =>
     await ageInfoJson(folderPath);
     const englishPath = `${folderPath}/20260101_Fake incomplete video.en.vtt`;
     const english = await readFile(englishPath, 'utf-8');
-    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'en';
+    process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG = 'en,en-orig';
 
     const repair = await fetch('/api/folder/repair', {
       method: 'POST',

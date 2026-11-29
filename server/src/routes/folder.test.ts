@@ -1450,7 +1450,7 @@ describe('folder router', () => {
       });
       const args = at(spawnCalls, 0).args;
       expect(args[args.indexOf('-f') + 1]).toContain('height<=1080');
-      expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl');
+      expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,pl-orig');
       expect(args).not.toContain('--write-comments');
     });
 
