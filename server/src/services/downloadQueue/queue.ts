@@ -9,6 +9,8 @@ import { removePartialDownloads, writeTextAtomic } from '../../utils/fsUtils';
 import { logger } from '../../utils/logger';
 import { describeError } from '../../utils/logThrottle';
 import { stripUndefined } from '../../utils/objectUtils';
+import { DEFAULT_DOWNLOAD_OPTIONS } from '../folderConfig';
+import { adoptOriginalSubtitlesInPlace } from '../originalSubtitles';
 import {
   commitStagedRefresh,
   removeStaging,
@@ -124,6 +126,20 @@ const WATCHDOG_MIN_TIMEOUT_MS = 1000;
 
 function isActive(job: QueueJob): boolean {
   return job.status === 'queued' || job.status === 'running';
+}
+
+/** The subtitle languages a job asks yt-dlp for: the folder's, or the defaults buildYtDlpArgs uses */
+function requestedSubLangs(job: QueueJob): readonly string[] {
+  return (job.options ?? DEFAULT_DOWNLOAD_OPTIONS).subLangs;
+}
+
+/**
+ * Whether a job asks yt-dlp for human subtitle tracks. A folder's
+ * `--no-write-subs` turns them off, and yt-dlp then writes machine captions
+ * under the name of a human track.
+ */
+function requestsHumanSubtitles(job: QueueJob): boolean {
+  return !(job.options?.extraArgs ?? []).includes('--no-write-subs');
 }
 
 /**
@@ -1010,7 +1026,8 @@ export class DownloadQueue extends EventEmitter {
         jobId: job.id,
         stem: job.baseName,
         videoId: job.videoId,
-        requestsHumanSubtitles: !(job.options?.extraArgs ?? []).includes('--no-write-subs'),
+        requestsHumanSubtitles: requestsHumanSubtitles(job),
+        subLangs: requestedSubLangs(job),
       });
       for (const note of report.notes) {
         this.appendLog(job, note);
@@ -1025,9 +1042,40 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
+   * Turn the original-language captions of a run that wrote into the channel
+   * folder (a download, a sidecar repair) into its plain subtitle files
+   * (originalSubtitles.ts). A step that fails is logged and the job goes on:
+   * it never turns a finished run into a failed job.
+   */
+  private async adoptOriginalSubtitles(job: QueueJob): Promise<void> {
+    try {
+      const lines = await adoptOriginalSubtitlesInPlace({
+        type: job.type,
+        folderPath: job.folderPath,
+        videoId: job.videoId,
+        baseName: job.baseName,
+        subLangs: requestedSubLangs(job),
+        requestsHumanSubtitles: requestsHumanSubtitles(job),
+        // Read before finish() forgets them: which -orig files this run wrote
+        writtenFiles: [...(this.jobFiles.get(job.id) ?? [])],
+      });
+      for (const line of lines) {
+        this.appendLog(job, line);
+      }
+    } catch (error) {
+      logger.warn(
+        `downloadQueue: could not put the original-language captions of job ${job.id} in place: ${describeError(error)}`,
+      );
+    }
+  }
+
+  /**
    * What runs after a run that ended well: a staged run is committed first
    * (unless the job was cancelled while it waited for its turn, in which case
-   * none of its files reach the channel folder), then the post-job hook.
+   * none of its files reach the channel folder), a run in place gets its
+   * original-language captions turned into the plain subtitle files, then the
+   * post-job hook. A job counts as running until this returns, so the lines it
+   * logs still reach the browser extension.
    */
   private async afterRun(job: QueueJob): Promise<void> {
     if (usesStaging(job)) {
@@ -1036,6 +1084,8 @@ export class DownloadQueue extends EventEmitter {
         return;
       }
       await this.commitStaging(job);
+    } else {
+      await this.adoptOriginalSubtitles(job);
     }
     await this.afterJob(job);
   }

@@ -20,9 +20,9 @@
  *
  * Failure simulation: video ids containing `member` / `private` / `removed`
  * print the corresponding YouTube error and exit 1, so permanent-failure
- * detection can be exercised offline. A subtitle language named by
- * `FAKE_YTDLP_RATE_LIMIT_SUB_LANG` is left unwritten and reported as a
- * throttled subtitle after the other languages land, which is the partial
+ * detection can be exercised offline. Each subtitle language listed in
+ * `FAKE_YTDLP_RATE_LIMIT_SUB_LANG` (comma-separated) is left unwritten and
+ * reported as a throttled subtitle after the other languages land, the partial
  * repair a test needs. Files already on disk get the real yt-dlp's treatment
  * (see refetch below): a subtitle that was already on disk and is throttled
  * this time is deleted and not written again, unless the run passed
@@ -114,16 +114,21 @@ const PROGRESS_DELAY_MS = Number(process.env.FAKE_YTDLP_PROGRESS_DELAY_MS ?? 0);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Subtitle language this run cannot fetch, so a test can drive the partial
- * repair: every other requested language is written, this one is reported the
- * way the live binary reports a throttled subtitle (`WARNING: Unable to
- * download video subtitles for 'pl': HTTP Error 429: Too Many Requests`), and
- * the run still exits 0. Every repair job passes `-i`, with which a subtitle
- * that fails to download is a warning, not a failed run — a non-zero exit here
- * would make the queue retry work that YouTube, not the job, refused.
- * Unset (the default) every requested language is written.
+ * Subtitle languages this run cannot fetch, comma-separated (`en,en-orig`), so
+ * a test can drive the partial repair: every other requested language is
+ * written, each of these is reported the way the live binary reports a
+ * throttled subtitle (`WARNING: Unable to download video subtitles for 'pl':
+ * HTTP Error 429: Too Many Requests`), and the run still exits 0. Every repair
+ * job passes `-i`, with which a subtitle that fails to download is a warning,
+ * not a failed run: a non-zero exit here would make the queue retry work that
+ * YouTube, not the job, refused. The server asks for `<lang>-orig` next to
+ * every plain language code, so a test that means "YouTube refused the English
+ * subtitles" lists both. Unset (the default) every requested language is
+ * written.
  */
-const RATE_LIMITED_SUB_LANG = process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG ?? '';
+const RATE_LIMITED_SUB_LANGS = new Set(
+  (process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG ?? '').split(',').filter((lang) => lang !== ''),
+);
 
 /**
  * What YouTube serves today, for the tests of the update and repair jobs
@@ -270,18 +275,23 @@ function writeSidecar(file, body) {
   writeFileSync(target(file), body);
 }
 
-/** A subtitle or a thumbnail: deleted, then fetched again; `fetch` returns null when YouTube refused the file */
+/**
+ * A subtitle or a thumbnail: deleted, then fetched again; `fetch` returns null
+ * when YouTube refused the file. True when the file was written.
+ */
 function refetch(file, fetch) {
   if (existsSync(target(file))) {
     if (noOverwrites) {
-      return;
+      return false;
     }
     rmSync(target(file));
   }
   const body = fetch();
-  if (body !== null) {
-    writeFileSync(target(file), body);
+  if (body === null) {
+    return false;
   }
+  writeFileSync(target(file), body);
+  return true;
 }
 
 if (!skipDownload) {
@@ -322,20 +332,23 @@ if (writeSubs) {
   // The deep environment's videoFiles() helper (test-infra) promises this exact
   // body, so the fake and that promise stay in lockstep.
   const subtitleBody = 'WEBVTT\n\n00:00.000 --> 00:01.000\nDeep test subtitle line.\n';
-  let throttled = false;
+  const throttled = [];
   for (const lang of subLangs) {
-    refetch(`${baseName}.${lang}.vtt`, () => {
-      if (lang !== RATE_LIMITED_SUB_LANG) {
+    const written = refetch(`${baseName}.${lang}.vtt`, () => {
+      if (!RATE_LIMITED_SUB_LANGS.has(lang)) {
         return subtitleBody;
       }
-      throttled = true; // reported below, after the languages that did answer
+      throttled.push(lang); // reported below, after the languages that did answer
       return null;
     });
+    if (written) {
+      // The real binary announces every subtitle it writes this way; the
+      // queue reads these lines to learn which files the run wrote
+      console.log(`[download] Destination: ${baseName}.${lang}.vtt`);
+    }
   }
-  if (throttled) {
-    console.error(
-      `WARNING: Unable to download video subtitles for '${RATE_LIMITED_SUB_LANG}': HTTP Error 429: Too Many Requests`,
-    );
+  for (const lang of throttled) {
+    console.error(`WARNING: Unable to download video subtitles for '${lang}': HTTP Error 429: Too Many Requests`);
   }
 }
 if (archiveIndex >= 0) {

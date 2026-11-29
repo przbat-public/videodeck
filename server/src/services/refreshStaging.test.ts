@@ -272,6 +272,78 @@ describe('commitStagedRefresh', () => {
     expect(report.notes.join(' ')).toMatch(/kept the archived en subtitle/);
   });
 
+  describe('original-language captions (<lang>-orig)', () => {
+    // A video YouTube dubs automatically: the staged en can be a translation
+    // from another audio track, and en-orig holds the captions of the
+    // original audio
+    const ORIGINAL = 'WEBVTT\n\noriginal-language captions\n';
+
+    it('replaces archived machine captions with them, under the plain name', async () => {
+      await seedLive({
+        [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: {}, automatic_captions: { en: [] } }),
+        [`${STEM}.en.vtt`]: 'WEBVTT\n\nold machine captions\n',
+      });
+      await stage({
+        [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: {}, automatic_captions: { en: [] } }),
+        [`${STEM}.en.vtt`]: 'WEBVTT\n\ntranslated from the dub\n',
+        [`${STEM}.en-orig.vtt`]: ORIGINAL,
+      });
+
+      await commit({ subLangs: ['en'] });
+
+      expect(await fs.readFile(live(`${STEM}.en.vtt`), 'utf-8')).toBe(ORIGINAL);
+      await expect(fs.access(live(`${STEM}.en-orig.vtt`))).rejects.toThrow();
+    });
+
+    it('keeps a staged human track and drops them', async () => {
+      await stage({
+        [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: { en: [{ ext: 'vtt' }] } }),
+        [`${STEM}.en.vtt`]: 'WEBVTT\n\nwritten by a person\n',
+        [`${STEM}.en-orig.vtt`]: ORIGINAL,
+      });
+
+      await commit({ subLangs: ['en'] });
+
+      expect(await fs.readFile(live(`${STEM}.en.vtt`), 'utf-8')).toBe('WEBVTT\n\nwritten by a person\n');
+      await expect(fs.access(live(`${STEM}.en-orig.vtt`))).rejects.toThrow();
+    });
+
+    it('takes them as the subtitle when they are all the run brought for the language', async () => {
+      // YouTube answered the translated en with HTTP 429
+      await stage({ [`${STEM}.info.json`]: JSON.stringify({ id: 'v' }), [`${STEM}.en-orig.vtt`]: ORIGINAL });
+
+      const report = await commit({ subLangs: ['en'] });
+
+      expect(await fs.readFile(live(`${STEM}.en.vtt`), 'utf-8')).toBe(ORIGINAL);
+      await expect(fs.access(live(`${STEM}.en-orig.vtt`))).rejects.toThrow();
+      expect(report.notes).toContain('saved the original-language en captions (en-orig) as the en subtitles');
+    });
+
+    it('lets them replace the plain file when the folder turned human tracks off', async () => {
+      // --no-write-subs: the staged en is machine captions under the name of
+      // the human track YouTube still lists
+      await stage({
+        [`${STEM}.info.json`]: JSON.stringify({ id: 'v', subtitles: { en: [{ ext: 'vtt' }] } }),
+        [`${STEM}.en.vtt`]: 'WEBVTT\n\ntranslated from the dub\n',
+        [`${STEM}.en-orig.vtt`]: ORIGINAL,
+      });
+
+      await commit({ subLangs: ['en'], requestsHumanSubtitles: false });
+
+      expect(await fs.readFile(live(`${STEM}.en.vtt`), 'utf-8')).toBe(ORIGINAL);
+    });
+
+    it('drops them and keeps the staged plain file when no fresh info.json says where it came from', async () => {
+      // --no-write-info-json: the plain file could be a human track
+      await stage({ [`${STEM}.en.vtt`]: 'WEBVTT\n\nsource unknown\n', [`${STEM}.en-orig.vtt`]: ORIGINAL });
+
+      await commit({ subLangs: ['en'] });
+
+      expect(await fs.readFile(live(`${STEM}.en.vtt`), 'utf-8')).toBe('WEBVTT\n\nsource unknown\n');
+      await expect(fs.access(live(`${STEM}.en-orig.vtt`))).rejects.toThrow();
+    });
+  });
+
   it('keeps the archived thumbnail and fills only a missing one', async () => {
     // A 429 on the best candidates makes yt-dlp fall back to a worse image
     // under the same name, and a cut transfer leaves a truncated file

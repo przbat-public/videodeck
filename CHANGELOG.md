@@ -72,6 +72,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Videos YouTube dubs automatically get their subtitles again.** A
+  dubbed upload carries one caption track per audio language, and yt-dlp,
+  asked for `en`, could pick English translated from a dubbed track.
+  YouTube refuses those with HTTP 429 (Too Many Requests), yt-dlp merely
+  warns, and downloads reported success with no subtitle file at all.
+  Downloads, updates and repairs now also fetch what the original audio
+  says (`en-orig` beside `en`) and keep it under the familiar
+  `<name>.en.vtt`, where the player, search and summaries have always
+  looked. Tracks people wrote stay untouched, like any subtitle a repair
+  finds already present. If neither track comes through, a line in that
+  job's log says which language is missing
 - **A summary provider the server cannot reach no longer passes for an
   Elasticsearch outage.** Its socket error went down the path meant for a
   dead cluster: a 503 that named Elasticsearch, the outage banner,

@@ -263,6 +263,34 @@ test('reports a rate-limited subtitle language after the others are written', ()
   }
 });
 
+test('throttles every language of a comma-separated list, each with a warning of its own', () => {
+  // A video YouTube dubs automatically: the translated `en` and the
+  // original-language `en-orig` are both refused, and Polish still arrives
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-ytdlp-'));
+  try {
+    const stem = '20260101_Fake video dQw4w9WgXcQ';
+    writeFileSync(path.join(dir, `${stem}.mp4`), 'fake-mp4-bytes');
+    const args = repairArgs(stem);
+    args[args.indexOf('--sub-lang') + 1] = 'pl,pl-orig,en,en-orig';
+
+    const result = runWithEnv(dir, args, { FAKE_YTDLP_RATE_LIMIT_SUB_LANG: 'en,en-orig' });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(path.join(dir, `${stem}.en.vtt`)), false);
+    assert.equal(existsSync(path.join(dir, `${stem}.en-orig.vtt`)), false);
+    assert.equal(readFileSync(path.join(dir, `${stem}.pl.vtt`), 'utf-8'), SUBTITLE_BODY);
+    assert.equal(readFileSync(path.join(dir, `${stem}.pl-orig.vtt`), 'utf-8'), SUBTITLE_BODY);
+    for (const lang of ['en', 'en-orig']) {
+      assert.match(
+        result.stderr,
+        new RegExp(`WARNING: Unable to download video subtitles for '${lang}': HTTP Error 429: Too Many Requests`),
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a repair run writes the subtitles of the languages asked and leaves the video alone', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fake-ytdlp-'));
   try {

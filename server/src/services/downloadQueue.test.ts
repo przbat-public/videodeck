@@ -20,6 +20,7 @@ import {
 } from './downloadQueue';
 import { DEFAULT_DOWNLOAD_OPTIONS } from './folderConfig';
 import { loadIndex, refreshIndex } from './folderIndex';
+import { adoptOriginalSubtitlesInPlace } from './originalSubtitles';
 import { commitStagedRefresh, removeStaging, stagedCommentsInterrupted, sweepStagingDirs } from './refreshStaging';
 import { readUnavailable, recordUnavailable } from './unavailableVideos';
 import { folderReindexInFlight, indexVideosFromDisk } from './videoScanner';
@@ -53,16 +54,26 @@ vi.mock('./refreshStaging', async () => ({
   stagedCommentsInterrupted: vi.fn(),
   sweepStagingDirs: vi.fn(),
 }));
+// The same goes for the step that turns the original-language captions of a
+// download or a sidecar repair into the plain subtitle files: it has its own
+// tests (originalSubtitles.test.ts), and the deep server suite runs it for
+// real (integration/originalSubtitles.integration.test.ts).
+vi.mock('./originalSubtitles', async () => ({
+  ...(await vi.importActual<typeof import('./originalSubtitles')>('./originalSubtitles')),
+  adoptOriginalSubtitlesInPlace: vi.fn(),
+}));
 
 /**
- * The real writers behind the two spies above. `vi.importActual` returns a
- * promise, so the capture of the unmocked module moves into a hook: the tests that want the real sweep and the real
- * atomic write put them back with `mockImplementation`, and the rest keep a
- * spy that does nothing.
+ * The real code behind the spies of the sweep, the atomic write and the
+ * subtitle step. `vi.importActual` returns a promise, so the capture of the
+ * unmocked modules moves into a hook: the tests that want the real code put it
+ * back with `mockImplementation`, and the rest keep a spy that does nothing.
  */
 let realFsUtils: typeof import('../utils/fsUtils');
+let realOriginalSubtitles: typeof import('./originalSubtitles');
 beforeAll(async () => {
   realFsUtils = await vi.importActual<typeof import('../utils/fsUtils')>('../utils/fsUtils');
+  realOriginalSubtitles = await vi.importActual<typeof import('./originalSubtitles')>('./originalSubtitles');
 });
 
 const mockedRefreshIndex = refreshIndex as MockedFunction<typeof refreshIndex>;
@@ -74,6 +85,7 @@ const mockedCommitStagedRefresh = commitStagedRefresh as MockedFunction<typeof c
 const mockedRemoveStaging = removeStaging as MockedFunction<typeof removeStaging>;
 const mockedStagedCommentsInterrupted = stagedCommentsInterrupted as MockedFunction<typeof stagedCommentsInterrupted>;
 const mockedSweepStagingDirs = sweepStagingDirs as MockedFunction<typeof sweepStagingDirs>;
+const mockedAdoptInPlace = adoptOriginalSubtitlesInPlace as MockedFunction<typeof adoptOriginalSubtitlesInPlace>;
 
 beforeEach(() => {
   // Implementations set per test, so a reset between tests cannot leave a
@@ -82,6 +94,7 @@ beforeEach(() => {
   mockedRemoveStaging.mockResolvedValue(undefined);
   mockedStagedCommentsInterrupted.mockResolvedValue(false);
   mockedSweepStagingDirs.mockResolvedValue(undefined);
+  mockedAdoptInPlace.mockResolvedValue([]);
 });
 
 class FakeProcess extends EventEmitter implements SpawnedProcess {
@@ -626,7 +639,7 @@ describe('buildYtDlpArgs', () => {
     const args = buildYtDlpArgs({ type: 'download', videoUrl: 'u' });
 
     expect(args[args.indexOf('-f') + 1]).toBe(buildFormatSelector(2160));
-    expect(args[args.indexOf('--sub-lang') + 1]).toBe('en');
+    expect(args[args.indexOf('--sub-lang') + 1]).toBe('en,en-orig');
     expect(args).toContain('--write-comments');
   });
 
@@ -640,7 +653,7 @@ describe('buildYtDlpArgs', () => {
     );
     expect(format).not.toContain('2160');
     expect(format).toContain('[vcodec^=avc1]');
-    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,en');
+    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,pl-orig,en,en-orig');
     expect(args).toContain('--write-subs');
     expect(args).not.toContain('--write-comments');
   });
@@ -669,7 +682,7 @@ describe('buildYtDlpArgs', () => {
     const options = { maxHeight: 720, subLangs: ['pl'], writeComments: false };
     const args = buildYtDlpArgs({ id: 'job-1', type: 'update', videoUrl: 'u', baseName: 'x', options });
 
-    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl');
+    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,pl-orig');
     expect(args).not.toContain('--write-comments');
     expect(args).not.toContain('-f'); // no video → no format selector
   });
@@ -798,7 +811,7 @@ describe('DownloadQueue', () => {
 
     const args = spawned().args;
     expect(args[args.indexOf('-f') + 1]).toContain('height<=1080');
-    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl');
+    expect(args[args.indexOf('--sub-lang') + 1]).toBe('pl,pl-orig');
     expect(args).not.toContain('--write-comments');
   });
 
@@ -990,6 +1003,7 @@ describe('DownloadQueue', () => {
         stem: '20240101_a',
         videoId: 'a',
         requestsHumanSubtitles: true,
+        subLangs: ['en'],
       });
       expect(mockedCommitStagedRefresh.mock.invocationCallOrder[0]).toBeLessThan(
         afterJob.mock.invocationCallOrder[0] ?? 0,
@@ -1131,6 +1145,109 @@ describe('DownloadQueue', () => {
       expect(queue.get(job.id)?.status).toBe('error');
       expect(queue.get(job.id)?.error).toMatch(/could not apply the refreshed files: .*ENOSPC/);
       expect(afterJob).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('original-language captions of a run', () => {
+    /** The one job of a fresh enqueue */
+    const only = (requests: EnqueueRequest[]): QueueJob => at(queue.enqueue(requests), 0);
+
+    it('turns them into the plain files of a download before its post-job hook', async () => {
+      only([request('a')]);
+
+      spawned().process.exit(0);
+      await flush();
+
+      expect(mockedAdoptInPlace).toHaveBeenCalledWith({
+        type: 'download',
+        folderPath: '/videos/channel-a',
+        videoId: 'a',
+        baseName: undefined,
+        subLangs: ['en'],
+        requestsHumanSubtitles: true,
+        writtenFiles: [],
+      });
+      expect(mockedAdoptInPlace.mock.invocationCallOrder[0]).toBeLessThan(afterJob.mock.invocationCallOrder[0] ?? 0);
+    });
+
+    it("hands a sidecar repair its stem and the folder's subtitle options", async () => {
+      const options = { ...DEFAULT_DOWNLOAD_OPTIONS, subLangs: ['pl'], extraArgs: ['--no-write-subs'] };
+      only([request('s', { type: 'repair', baseName: '20240101_s', options })]);
+      // The files the run wrote, as yt-dlp announces them: the step removes
+      // only an `-orig` file this run wrote, never an archived one
+      spawned().process.output('[download] Destination: ./20240101_s.pl-orig.vtt\n');
+
+      spawned().process.exit(0);
+      await flush();
+
+      expect(mockedAdoptInPlace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'repair',
+          baseName: '20240101_s',
+          subLangs: ['pl'],
+          requestsHumanSubtitles: false,
+          writtenFiles: ['20240101_s.pl-orig.vtt'],
+        }),
+      );
+    });
+
+    it('puts what the step reports in the job log', async () => {
+      mockedAdoptInPlace.mockResolvedValue(['no en subtitles could be fetched this run']);
+      const job = only([request('a')]);
+
+      spawned().process.exit(0);
+      await flush();
+
+      expect(queue.get(job.id)?.log).toContain('no en subtitles could be fetched this run');
+    });
+
+    it('logs a failed step as a warning, and the job still runs its hook and finishes', async () => {
+      mockedAdoptInPlace.mockRejectedValue(new Error('EACCES: permission denied, scandir'));
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const job = only([request('a')]);
+
+      spawned().process.exit(0);
+      await flush();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`job ${job.id}.*EACCES`)));
+      expect(afterJob).toHaveBeenCalledTimes(1);
+      expect(queue.get(job.id)?.status).toBe('done');
+    });
+
+    it('leaves a staged run to its merge, which gets the subtitle languages', async () => {
+      const options = { ...DEFAULT_DOWNLOAD_OPTIONS, subLangs: ['pl', 'en'] };
+      only([update('a', { options })]);
+
+      spawned().process.exit(0);
+      await flush();
+
+      expect(mockedAdoptInPlace).not.toHaveBeenCalled();
+      expect(mockedCommitStagedRefresh).toHaveBeenCalledWith(expect.objectContaining({ subLangs: ['pl', 'en'] }));
+    });
+
+    it('keeps a human track a download brought, with the real step on a seeded folder', async () => {
+      mockedAdoptInPlace.mockImplementation(realOriginalSubtitles.adoptOriginalSubtitlesInPlace);
+      const folderPath = await fs.mkdtemp(path.join(os.tmpdir(), 'queue-original-subtitles-'));
+      try {
+        const job = only([request('humantrack1', { folderPath })]);
+        // What yt-dlp leaves for a video with an English track written by a
+        // person: the info.json lists it under subtitles
+        const stemPath = `${folderPath}/20260101_A_talk_humantrack1`;
+        await fs.writeFile(
+          `${stemPath}.info.json`,
+          JSON.stringify({ id: 'humantrack1', subtitles: { en: [{ ext: 'vtt' }] } }),
+        );
+        await fs.writeFile(`${stemPath}.en.vtt`, 'WEBVTT\n\nwritten by a person\n');
+        await fs.writeFile(`${stemPath}.en-orig.vtt`, 'WEBVTT\n\nmachine captions\n');
+
+        spawned().process.exit(0);
+        await vi.waitFor(() => expect(queue.get(job.id)?.status).toBe('done'));
+
+        expect(await fs.readFile(`${stemPath}.en.vtt`, 'utf-8')).toBe('WEBVTT\n\nwritten by a person\n');
+        expect(existsSync(`${stemPath}.en-orig.vtt`)).toBe(false);
+      } finally {
+        await fs.rm(folderPath, { recursive: true, force: true });
+      }
     });
   });
 

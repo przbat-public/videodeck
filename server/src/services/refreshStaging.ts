@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 import { describeError } from '../utils/logThrottle';
 import { errnoCode, isRecord } from '../utils/objectUtils';
 import { extractVideoIdFromHead } from './folderIndex';
+import { adoptOriginalSubtitles } from './originalSubtitles';
 
 /**
  * Metadata refreshes that cannot lose archived files.
@@ -636,6 +637,7 @@ async function commitNow(options: CommitOptions): Promise<CommitReport> {
     videoId,
     maxInfoBytes = MAX_MERGE_INFO_BYTES,
     requestsHumanSubtitles = true,
+    subLangs = [],
   } = options;
   if (!(await stagingParentIsSafe(folderPath))) {
     throw new Error(`${STAGING_DIR} is not a plain directory: refusing to read or move anything through it`);
@@ -646,17 +648,20 @@ async function commitNow(options: CommitOptions): Promise<CommitReport> {
     return { committed: [], notes: [] };
   }
   try {
-    const staged = classify(names, stem);
-    const live = await readLiveInfo(path.join(folderPath, `${stem}.info.json`), maxInfoBytes);
-    const fresh = await readFreshInfo(
-      staged.info === undefined ? null : path.join(stagingDir, staged.info),
-      maxInfoBytes,
-    );
+    const infoName = `${stem}.info.json`;
+    const live = await readLiveInfo(path.join(folderPath, infoName), maxInfoBytes);
+    const fresh = await readFreshInfo(names.includes(infoName) ? path.join(stagingDir, infoName) : null, maxInfoBytes);
     assertSameVideo(videoId, live, fresh);
-    return await applyStaged(
+    // Inside the staging directory, before the files are sorted: the merge
+    // rules then judge `<stem>.<lang>.vtt` as they always have. A staged
+    // subtitle whose source cannot be told counts as a human track, so it stays.
+    const humanLangs = subLangs.filter((lang) => stagedHumanTrack(lang, fresh, requestsHumanSubtitles) !== false);
+    const adopted = await adoptOriginalSubtitles(stagingDir, stem, subLangs, 'fresh', new Set(humanLangs));
+    const report = await applyStaged(
       { stagingDir, folderPath, stem, live, fresh, requestsHumanSubtitles, keptUnknown: [] },
-      staged,
+      classify(await fs.readdir(stagingDir), stem),
     );
+    return { committed: report.committed, notes: [...adopted, ...report.notes] };
   } finally {
     await fs.rm(stagingDir, { recursive: true, force: true });
   }
@@ -674,6 +679,13 @@ export interface CommitOptions {
    * under the name of a human track the archive holds. Default true.
    */
   requestsHumanSubtitles?: boolean;
+  /**
+   * The subtitle languages the run asked yt-dlp for (the folder's
+   * `subLangs`). The original-language captions it brought for each plain
+   * language code (`<lang>-orig`) become the staged `<stem>.<lang>.vtt` before
+   * the merge (originalSubtitles.ts). Default none.
+   */
+  subLangs?: readonly string[];
   /** Tests: the size above which an info.json is kept rather than merged */
   maxInfoBytes?: number;
 }

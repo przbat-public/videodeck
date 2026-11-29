@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DownloadOptions, JobType } from '@videodeck/shared/api';
 import { isTemplateSafeStem } from '../utils/videoStem';
 import { assertExtraArgsAllowed, DEFAULT_DOWNLOAD_OPTIONS } from './folderConfig';
+import { originalCaptionsOf } from './originalSubtitles';
 import { STAGING_DIR, usesStaging } from './refreshStaging';
 
 /**
@@ -72,6 +73,26 @@ export function buildFormatSelector(maxHeight: number): string {
 }
 
 /**
+ * The `--sub-lang` value: the folder's selectors, each plain language code
+ * followed by its original-language captions (`en`, then `en-orig`), which
+ * originalSubtitles.ts turns into the plain file once the run is over. Order
+ * matters to yt-dlp, since an exclusion such as `-live_chat` removes what the
+ * selectors before it matched, so the order stays and no selector is listed
+ * twice.
+ */
+function subtitleSelectors(subLangs: readonly string[]): string {
+  const selectors = new Set<string>();
+  for (const selector of subLangs) {
+    selectors.add(selector);
+    const original = originalCaptionsOf(selector);
+    if (original !== undefined) {
+      selectors.add(original);
+    }
+  }
+  return [...selectors].join(',');
+}
+
+/**
  * Metadata flags shared by downloads, updates and repairs. `extraArgs`
  * (per-folder config.json) are appended last, just before the URL; anything
  * outside the allowlist in `folderConfig.ts` is refused here, which is the last
@@ -84,7 +105,7 @@ export function buildFormatSelector(maxHeight: number): string {
 function buildMetadataArgs(options: DownloadOptions, writeComments = options.writeComments): string[] {
   const args = ['--write-thumbnail', '--write-description', '--write-info-json'];
   if (options.subLangs.length > 0) {
-    args.push('--write-subs', '--write-auto-subs', '--sub-lang', options.subLangs.join(','));
+    args.push('--write-subs', '--write-auto-subs', '--sub-lang', subtitleSelectors(options.subLangs));
   }
   if (writeComments) {
     args.push('--write-comments');

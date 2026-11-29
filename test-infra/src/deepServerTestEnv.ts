@@ -362,8 +362,9 @@ const SEEDED_COMMENT = { id: 'Ugx-seeded-comment', author: 'Seeded viewer', text
  *
  * That is the state a repair job exists to close, and the state a subtitle
  * fetch that ran into YouTube's rate limit leaves behind: `en` landed, `pl` did
- * not. Pair it with `FAKE_YTDLP_RATE_LIMIT_SUB_LANG=pl` on the environment to
- * have a repair reproduce that partial result.
+ * not. Pair it with `FAKE_YTDLP_RATE_LIMIT_SUB_LANG=pl,pl-orig` on the
+ * environment to have a repair reproduce that partial result: the repair also
+ * asks for the original-language captions (`pl-orig`).
  *
  * The info.json carries a comment on purpose. A folder that wants comments and
  * holds none reports a second, unrelated gap next to the subtitle, and a test
