@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url';
 // The compose file is the deployment most operators actually run, and nothing
 // else in the gate reads it: a service without a restart policy stays down
 // after a host reboot, and a proxy that forgets X-Forwarded-For turns the
-// rate-limit key into a header the client picks. A log without a cap grows on
-// the Docker disk, the one whose flood stage turns the index read-only. An
-// image healthcheck that asks a readiness path marks the server unhealthy
-// whenever Elasticsearch is down. Each is cheap to state here and expensive to
-// notice in production.
+// rate-limit key into a header the client picks. A log without a size cap
+// grows on the Docker disk, the same disk on which Elasticsearch turns every
+// index read-only once usage passes its flood-stage watermark. An image
+// healthcheck that asks a readiness path marks the server unhealthy whenever
+// Elasticsearch is down. Each is cheap to state here and expensive to notice
+// in production.
 //
 // Parsed by indentation instead of a YAML dependency: the file is ours, and a
 // parser would be a dependency the gate has to keep alive.
@@ -115,7 +116,9 @@ function nginxLocationOwn(match) {
   if (block === null) {
     return null;
   }
-  // `${API_TOKEN}` names a variable, not a block: `$API_TOKEN` to the scan
+  // `${API_TOKEN}` is an environment variable that envsubst fills in when the
+  // container starts, not a block: written as `$API_TOKEN`, it stays out of
+  // the brace count below
   const body = block.slice(block.indexOf('{') + 1, -1).replace(/\$\{(\w+)\}/g, '$$$1');
   let depth = 0;
   let own = '';
@@ -131,7 +134,7 @@ function nginxLocationOwn(match) {
   return own;
 }
 
-test('the compose stack passes every setting the auth guard names in a refusal', () => {
+test('the compose stack passes the server every setting its 401 and 403 refusals name', () => {
   // The 401 and 403 answers name the setting that would let the request in,
   // and the UI shows them as they are. A name the stack does not hand to the
   // server sends a compose user to a setting that changes nothing.
@@ -187,18 +190,20 @@ test('the shipped proxy sends the header the server trusts', () => {
 });
 
 test('the proxy tells the server which address the browser used', () => {
-  // A write without Sec-Fetch-Site (curl, an older browser, a plain-HTTP LAN
-  // address) is judged by its Origin, which the server compares with this
-  // address, port included; $host drops the port. An ALLOWED_HOSTS name
-  // passes on any port anyway, and localhost or 127.0.0.1 on a dev client
-  // port (3000, 4173, 5173) as a trusted origin; any other loopback address
-  // passes only this way.
+  // A write without the Sec-Fetch-Site header (from curl, an older browser, or
+  // a page on a plain-HTTP local network (LAN) address) is judged by its
+  // Origin. The server compares that Origin with the address the proxy
+  // forwards as X-Forwarded-Host, port included, which is why that header
+  // carries $http_host: $host drops the port. A host listed in ALLOWED_HOSTS
+  // passes on any port anyway, and so do localhost and 127.0.0.1 on a
+  // development client port (3000, 4173, 5173), which count as trusted
+  // origins. Any other loopback address passes only through this header.
   const api = nginxLocationOwn('/api/');
   assert.ok(api, 'client/nginx.conf.template has no `location /api/` block');
   assert.match(
     api,
     /^\s*proxy_set_header\s+X-Forwarded-Host\s+\$http_host;/m,
-    'location /api/ must forward X-Forwarded-Host $http_host, or an unmarked write from the UI on another loopback port is refused',
+    'location /api/ must forward X-Forwarded-Host $http_host, or a write without Sec-Fetch-Site from the UI on another loopback port is refused',
   );
   assert.match(
     api,
@@ -257,8 +262,8 @@ function logCap(service) {
     logging,
     `docker-compose.yml: service "${service.name}" sets no logging, so its json-file log never rotates`,
   );
-  // Named, because a daemon whose default driver is another one would turn
-  // the options down
+  // The driver is named, because a Docker daemon whose default log driver is
+  // a different one would refuse these options
   assert.match(
     logging,
     /^\s+driver:\s*json-file\s*$/m,
@@ -284,8 +289,9 @@ test('the proxy leaves API requests out of its access log', () => {
   const api = nginxLocationOwn('/api/');
   assert.ok(api, 'client/nginx.conf.template has no `location /api/` block');
   // The server logs every API request already, without the query string a
-  // line of nginx's would carry. Read from the location's own directives:
-  // inside the cross-site `if` it would cover the 403s alone.
+  // line of nginx's would carry. Read from the location's own directives: an
+  // access_log inside the `if` block that refuses cross-site requests would
+  // cover only those 403s.
   assert.match(api, /^\s*access_log\s+off;/m, 'location /api/ must turn access_log off for every request it proxies');
 });
 
@@ -300,8 +306,9 @@ test('the documented Elasticsearch docker run caps its log like the compose stac
     const end = text.indexOf('docker.elastic.co/elasticsearch/elasticsearch:', start);
     assert.notEqual(end, -1, `${doc}: the Elasticsearch docker run names no image`);
     const command = text.slice(start, end);
-    // Named, as in the compose stack: a daemon whose default driver is
-    // journald refuses both --log-opt flags, and the node never starts
+    // The driver is named, as in the compose stack: a Docker daemon whose
+    // default log driver is journald refuses both --log-opt flags, and the
+    // Elasticsearch node never starts
     assert.match(
       command,
       /--log-driver[= ]json-file\s/,
@@ -406,8 +413,9 @@ test('every image healthcheck parses on Docker Engine 24', () => {
 });
 
 test('both images probe their liveness path, never a readiness one', () => {
-  // /health and /api/health answer 503 while Elasticsearch is down, and the
-  // server is alive then: its banner says so. /health/live asks the process.
+  // /health and /api/health answer 503 while Elasticsearch is down, yet the
+  // server is alive then: its answer is what makes the UI show the outage
+  // banner. /health/live only asks whether the process answers.
   const server = healthcheckOf(SERVER_DOCKERFILE);
   assert.ok(server, 'the server image carries no HEALTHCHECK: none in the final stage, or HEALTHCHECK NONE last');
   assert.match(
@@ -415,8 +423,8 @@ test('both images probe their liveness path, never a readiness one', () => {
     /'http:\/\/127\.0\.0\.1:'.*'\/health\/live'/,
     'the server HEALTHCHECK must ask 127.0.0.1 for /health/live',
   );
-  // The client answers its own probe, so a server outage leaves the UI that
-  // reports it healthy
+  // The client's nginx answers its own probe, so a server outage leaves the
+  // client container, whose UI reports that outage, marked healthy
   const client = healthcheckOf(CLIENT_DOCKERFILE);
   assert.ok(client, 'the client image carries no HEALTHCHECK: none in the final stage, or HEALTHCHECK NONE last');
   assert.match(
@@ -428,7 +436,7 @@ test('both images probe their liveness path, never a readiness one', () => {
   // requests that branch takes
   const probe = nginxLocationOwn('= /health/live');
   assert.ok(probe, 'client/nginx.conf.template has no `location = /health/live` for the probe');
-  assert.match(probe, /^\s*return\s+200\b/m, 'the probe location must answer by itself, without the upstream');
+  assert.match(probe, /^\s*return\s+200\b/m, 'the probe location must answer by itself, not through the server');
   assert.match(probe, /^\s*access_log\s+off;/m, 'the probe location must stay out of the access log');
 });
 

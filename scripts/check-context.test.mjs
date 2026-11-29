@@ -163,8 +163,9 @@ const flatText = (file) => readFileSync(file, 'utf-8').replace(/\s+/g, ' ');
 const HISTORY = ['CHANGELOG.md'];
 
 /**
- * Wording of the deny model that #128 replaced with ALLOWED_EXTRA_ARGS. yt-dlp
- * has no --load-cookies option at all: the name only ever lived in that list.
+ * Wording of the denylist model that PR #128 replaced with ALLOWED_EXTRA_ARGS.
+ * yt-dlp has no --load-cookies option at all: the name only ever lived in that
+ * list.
  */
 const DENY_MODEL_WORDING = [
   /\bforbidden (?:yt-dlp )?flags?\b/i,
@@ -204,10 +205,10 @@ test('our docs describe the yt-dlp argument rule as the allowlist the code enfor
 });
 
 test('no doc ties ALLOWED_HOSTS to outbound requests', () => {
-  // ALLOWED_HOSTS only judges incoming requests: the Host guard in
-  // server/src/app.ts and the Origin of an unmarked browser request in
-  // server/src/routes/http.ts. The outbound rule is the YouTube check in
-  // shared/youtube.ts.
+  // ALLOWED_HOSTS only judges incoming requests: the Host header check
+  // (createHostGuard in server/src/app.ts), and the Origin of a browser
+  // request without the Sec-Fetch-Site header (server/src/routes/http.ts).
+  // The outbound rule is the YouTube check in shared/youtube.ts.
   /** @type {Set<string>} */
   const offenders = new Set();
   for (const file of ourDocs()) {
@@ -225,7 +226,7 @@ test('no doc ties ALLOWED_HOSTS to outbound requests', () => {
 
 test('the CORS_ORIGINS docs say a cross-site request stays refused', () => {
   // routes/http.ts answers 403 to a request marked Sec-Fetch-Site: cross-site
-  // before it reads CORS_ORIGINS (#132), so a listed origin on another site
+  // before it reads CORS_ORIGINS (PR #132), so a listed origin on another site
   // still fails. INSTALL.md once showed https://example.com as the example.
   /** @type {string[]} */
   const silent = [];
@@ -269,7 +270,8 @@ test('every `symbol` in `path` a doc names is found in that file', () => {
 
 test('the docs that set OPENAI_API_KEY point a new summary at the POST', () => {
   // A summary GET only reads (server/src/routes/videos/summary.ts), and these
-  // four places told the reader the GET is what the key turns on.
+  // four places told the reader that setting OPENAI_API_KEY makes the GET
+  // generate summaries.
   /** @type {string[]} */
   const stale = [];
   for (const file of ['README.md', 'docs/README.pl.md', 'docs/INSTALL.md', 'server/.env.example']) {

@@ -6,12 +6,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// The fake binary is the download backend of the deep integration tests,
-// which reach it through YTDLP_PATH. It does not validate the argument
-// templates, which the real yt-dlp does in the CI integration job (installed
-// at the server/Dockerfile pin); it still checks the URL shape, the refused
-// cookie flags and the --ignore-config rule, which the tests below pin
-// (server/src/services/ytdlp.integration.test.ts).
+// The fake binary stands in for yt-dlp in the integration tests that run the
+// real server in-process (createDeepServerTestEnv in test-infra), which reach
+// it through YTDLP_PATH. It does not validate the argument templates: the real
+// yt-dlp does that in the CI integration job, installed at the version
+// server/Dockerfile pins (server/src/services/ytdlp.integration.test.ts). The
+// fake still checks the URL shape, the refused cookie flags and the
+// --ignore-config rule, and the tests below pin those checks.
 const fakeYtDlp = fileURLToPath(new URL('./fake-bin/yt-dlp', import.meta.url));
 
 /**
@@ -40,8 +41,9 @@ const WATCH_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 /**
  * The arguments of a `repair` job under yt-dlp's default overwrite policy
  * (server/src/services/ytdlp.ts, buildYtDlpArgs): the sidecar flags on an
- * existing stem, `--skip-download`, and deliberately no `--download-archive`
- * — the archive records videos, not the sidecars a repair went looking for.
+ * existing stem, `--skip-download`, and deliberately no `--download-archive`,
+ * since archive.txt records videos, not the sidecar files (subtitles,
+ * thumbnail, info.json) a repair went looking for.
  * A sidecar repair adds `--no-overwrites` and a comment repair
  * `--write-comments`; the tests below splice those in where they matter.
  *
@@ -163,9 +165,10 @@ test('a download writes the video, sidecars, progress lines and archive entry', 
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^download {2}\d+%/m);
-    // A download's name ends in its id, and the fake's title already holds
-    // it. The deep environment's videoFiles() helper (test-infra) seeds the
-    // older <date>_<title> stems and these same contents.
+    // A download's file name ends in its video id, and the title the fake
+    // gives a video ("Fake video <id>") already contains that id. The
+    // videoFiles() helper in test-infra/src/deepServerTestEnv.ts seeds the
+    // older <date>_<title> stems with these same contents.
     const base = path.join(dir, '20260101_Fake video dQw4w9WgXcQ_dQw4w9WgXcQ');
     assert.equal(readFileSync(`${base}.mp4`, 'utf-8'), 'fake-mp4-bytes');
     assert.equal(readFileSync(`${base}.webp`, 'utf-8'), 'fake-webp');
@@ -192,8 +195,9 @@ test('a download writes the video, sidecars, progress lines and archive entry', 
 
 test('a titles file gives a video the title a test needs', () => {
   // The fake derives every title from the id, so no two downloads could
-  // share a name. Two videos of one day with one title are how names
-  // collided, and the file is how a test makes them.
+  // share a name. Download names collided when two videos from the same day
+  // had the same title (before names ended in the video id), and this
+  // titles file is how a test sets that up.
   const dir = mkdtempSync(path.join(tmpdir(), 'fake-ytdlp-'));
   try {
     writeFileSync(path.join(dir, '.fake-ytdlp-titles.json'), JSON.stringify({ dQw4w9WgXcQ: 'Odcinek' }));
@@ -299,10 +303,11 @@ test('prefixes permanent failures with the youtube extractor id, like the live b
   assert.match(removed.stderr, /^ERROR: \[youtube\] removed123: Video unavailable\. This video has been removed/);
 });
 
-// The live binary's file policy, which is what decides whether a refresh can
-// lose archived data (YoutubeDL._write_info_json and existing_file in yt-dlp
-// 2026.8.19). A fake that is kinder than the binary lets a test pass on a
-// server that destroys the archive.
+// Which files the real yt-dlp rewrites, keeps or deletes, which is what
+// decides whether an update or a repair can lose archived data
+// (YoutubeDL._write_info_json and existing_file in yt-dlp 2026.8.19). A fake
+// that is kinder than the real binary lets a test pass on a server that
+// destroys archived data.
 
 /**
  * @param {string} dir
@@ -337,7 +342,8 @@ test('deletes a subtitle before fetching it again, so a refused fetch leaves it 
 
     const result = runWithEnv(dir, repairArgs(stem), { FAKE_YTDLP_RATE_LIMIT_SUB_LANG: 'en' });
 
-    // Exit 0 under -i, like the binary: the loss is a warning, not a failure
+    // Exit 0 under -i (--ignore-errors), like the real binary: the loss is a
+    // warning, not a failure
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(path.join(dir, `${stem}.en.vtt`)), false);
     assert.equal(readFileSync(path.join(dir, `${stem}.pl.vtt`), 'utf-8'), SUBTITLE_BODY);
@@ -375,9 +381,12 @@ test('keeps every sidecar already on disk with --no-overwrites and fetches only 
   }
 });
 
-// What YouTube serves today, for the staged-refresh journeys. Each knob is a
-// behaviour the server is held to, so each has its own test here: a fake that
-// drifted would let a journey pass or fail for the wrong reason.
+// What YouTube serves today, simulated for the refresh journeys
+// (client/src/__tests__/integration/refresh.journey.integration.test.tsx), in
+// which an update or a comment repair writes into the staging directory. Each
+// simulation, switched on by an environment variable, is a behaviour the
+// server is held to, so each has its own test here: a fake that drifted would
+// let a journey pass or fail for the wrong reason.
 
 /**
  * The argv of a staged run: an update or a comment repair writes under
@@ -409,7 +418,7 @@ test('writes a staged run under its directory and leaves the files next to the v
   }
 });
 
-test('writes no comment section when comments are turned off upstream', () => {
+test('writes no comment section when comments are turned off on YouTube', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fake-ytdlp-'));
   try {
     const stem = '20260101_Fake video dQw4w9WgXcQ';
@@ -456,7 +465,7 @@ test('blanks both descriptions when the uploader blanked it', () => {
   }
 });
 
-test('writes every file, then fails for good, when asked to fail after the write', () => {
+test('writes every file, then fails with a permanent error, when asked to fail after the write', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fake-ytdlp-'));
   try {
     const stem = '20260101_Fake video dQw4w9WgXcQ';

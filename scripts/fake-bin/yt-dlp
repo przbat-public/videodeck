@@ -6,10 +6,12 @@
  *  - `--version`               answers the boot-time probe
  *  - `--simulate`              writes nothing and does not validate the
  *                              argument templates (the real yt-dlp does, in
- *                              server/src/services/ytdlp.integration.test.ts);
- *                              the URL shape, the refused cookie flags, a cwd
- *                              yt-dlp.conf without --ignore-config and the
- *                              failing ids are still checked
+ *                              server/src/services/ytdlp.integration.test.ts).
+ *                              It still checks the URL shape, the refused
+ *                              flags (the cookie flags and --netrc-cmd), a
+ *                              yt-dlp.conf in the working directory without
+ *                              --ignore-config, and the video ids that
+ *                              simulate a failure
  *  - `--flat-playlist -j`      prints NDJSON playlist entries
  *  - a download/update run     writes the video file + sidecars (.info.json,
  *                              thumbnail, description, subtitles) into the
@@ -21,15 +23,17 @@
  * detection can be exercised offline. A subtitle language named by
  * `FAKE_YTDLP_RATE_LIMIT_SUB_LANG` is left unwritten and reported as a
  * throttled subtitle after the other languages land, which is the partial
- * repair a test needs. Files already on disk follow the live binary's policy
- * (see refetch below): a throttled subtitle that existed is gone afterwards,
- * unless the run passed --no-overwrites. A `yt-dlp.conf` in the working directory without
+ * repair a test needs. Files already on disk get the real yt-dlp's treatment
+ * (see refetch below): a subtitle that was already on disk and is throttled
+ * this time is deleted and not written again, unless the run passed
+ * --no-overwrites. A `yt-dlp.conf` in the working directory without
  * `--ignore-config` exits 3: the real binary would have loaded it. Everything
  * else is a strict no-op success.
  *
  * With `.fake-ytdlp-titles.json` in the working directory (`{ "<id>": "<title>" }`),
- * a video listed there gets that title instead of `Fake video <id>`: how a
- * test makes two downloads whose names would collide.
+ * a video listed there gets that title instead of `Fake video <id>`. A test
+ * uses it to give two videos the same title, so that their downloads would
+ * get the same file name if nothing told them apart.
  *
  * With `.fake-ytdlp-argv.jsonl` present in the working directory, every
  * invocation appends its cwd and argv there as one JSON line, which is how
@@ -122,17 +126,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const RATE_LIMITED_SUB_LANG = process.env.FAKE_YTDLP_RATE_LIMIT_SUB_LANG ?? '';
 
 /**
- * What YouTube serves today, for the refresh tests:
- *  - FAKE_YTDLP_COMMENTS=disabled: comments turned off upstream, so the
+ * What YouTube serves today, for the tests of the update and repair jobs
+ * that refresh archived files:
+ *  - FAKE_YTDLP_COMMENTS=disabled: comments are turned off on YouTube, so the
  *    info.json carries no comment section even with --write-comments;
- *  - FAKE_YTDLP_COMMENTS=interrupted: a later comment page is refused, so the
- *    run writes every file with the comments that arrived and no
- *    comment_count, then exits 1 (yt-dlp's report_error under -i);
+ *  - FAKE_YTDLP_COMMENTS=interrupted: YouTube refuses a later comment page,
+ *    so the run writes every file with the comments that arrived and no
+ *    comment_count, then exits 1, as the real yt-dlp does when it reports an
+ *    error under -i (--ignore-errors);
  *  - FAKE_YTDLP_DESCRIPTION=blank: the uploader blanked the description;
- *  - FAKE_YTDLP_FAIL_AFTER_WRITE=1: synthetic: the run writes every file,
- *    then prints a permanent failure. The live binary fails a private video
- *    before it writes anything; this stands in for an error that comes after
- *    files landed (ENOSPC, say), the case where a failed run must not count.
+ *  - FAKE_YTDLP_FAIL_AFTER_WRITE=1: invented for tests: the run writes every
+ *    file, then prints a permanent failure. The real yt-dlp fails a private
+ *    video before it writes anything; this stands in for an error that comes
+ *    after the files were written (a full disk, ENOSPC), the case where the
+ *    queue must throw away what a failed run wrote.
  */
 const COMMENTS_MODE = process.env.FAKE_YTDLP_COMMENTS ?? '';
 const BLANK_DESCRIPTION = process.env.FAKE_YTDLP_DESCRIPTION === 'blank';
@@ -189,13 +196,16 @@ if (args.includes('--simulate')) {
   process.exit(0);
 }
 
-// -o template: downloads use %(upload_date)s_%(title)s_%(id)s.%(ext)s, a
-// sidecar repair uses ./<baseName>.%(ext)s with --skip-download, and an update
-// or a comment repair uses .videodeck-staging/<jobId>/<baseName>.%(ext)s, so
-// `baseName` below can be that relative path. The fake writes the video as
-// <baseName>.mp4 and the sidecars as <baseName>.<sidecar>. It does not apply
-// --restrict-filenames: its names keep the title's space, and since the title
-// holds the id, a download's stem carries the id twice.
+// -o template: downloads use %(upload_date)s_%(title)s_%(id)s.%(ext)s. A
+// repair of missing sidecar files (the .info.json, thumbnail, description and
+// subtitles next to a video) uses ./<baseName>.%(ext)s with --skip-download.
+// An update or a comment repair writes into the staging directory,
+// .videodeck-staging/<jobId>/<baseName>.%(ext)s, so `baseName` below can be
+// that relative path. The fake writes the video as <baseName>.mp4 and the
+// sidecars as <baseName>.<sidecar>. It does not apply --restrict-filenames, so
+// its names keep the space in the title. Its default title, `Fake video <id>`,
+// already holds the id, so a download's stem (the file name without its
+// extension) carries the id twice.
 const outputArgIndex = args.indexOf('-o');
 const outputTemplate = outputArgIndex >= 0 ? args[outputArgIndex + 1] : '';
 const skipDownload = args.includes('--skip-download');
@@ -233,15 +243,19 @@ const subLangIndex = args.indexOf('--sub-lang');
 const subLangs = subLangIndex >= 0 ? (args[subLangIndex + 1] ?? 'en').split(',') : ['en'];
 
 /**
- * The live binary's file policy (YoutubeDL._write_info_json and existing_file
- * in yt-dlp 2026.8.19), because it decides whether a refresh can lose data:
+ * How the real yt-dlp treats files already on disk (YoutubeDL._write_info_json
+ * and existing_file in yt-dlp 2026.8.19), copied here because it decides
+ * whether refreshing archived files can lose data:
  *  - the info.json and the description are rewritten in place;
  *  - a subtitle or a thumbnail already on disk is deleted before it is fetched
  *    again, so a fetch that then fails leaves nothing behind;
  *  - with --no-overwrites every file already there is kept as it is ("Video
  *    metadata is already present") and only what is missing gets written.
  */
-/** A file under the cwd; an -o template with directories (a staged run) gets them created */
+/**
+ * A path under the working directory, creating the directories an -o
+ * template names (a run into the staging directory)
+ */
 const target = (file) => {
   const full = path.join(process.cwd(), file);
   mkdirSync(path.dirname(full), { recursive: true });
@@ -256,7 +270,7 @@ function writeSidecar(file, body) {
   writeFileSync(target(file), body);
 }
 
-/** A subtitle or a thumbnail: deleted, then fetched; `null` is a refused fetch */
+/** A subtitle or a thumbnail: deleted, then fetched again; `fetch` returns null when YouTube refused the file */
 function refetch(file, fetch) {
   if (existsSync(target(file))) {
     if (noOverwrites) {
@@ -286,9 +300,9 @@ if (writeInfoJson) {
       channel: 'Deep test channel',
       description: BLANK_DESCRIPTION ? '' : 'Deep test description.',
       webpage_url: url,
-      // Like the binary: a run without --write-comments writes no comment
-      // section at all, not an empty one, and an interrupted extraction has
-      // no comment_count
+      // Like the real yt-dlp: a run without --write-comments writes no
+      // comment section at all, not an empty one, and a comment download that
+      // was cut off has no comment_count
       ...(writeComments && COMMENTS_MODE !== 'disabled'
         ? {
             ...(COMMENTS_MODE === 'interrupted' ? {} : { comment_count: 1 }),

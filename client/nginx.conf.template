@@ -11,23 +11,28 @@ server {
 
     # SPA routing: let React Router handle unknown paths
     location / {
-        # No other site may show these pages in a frame. Inside one, the UI's
-        # requests carry its own Origin, so the server cannot tell a click a
-        # hostile page arranged from one the user meant. Only here: a location
-        # that declares an add_header drops the ones it would inherit, and at
-        # server level these would double what helmet sends on /api answers.
-        # frame-ancestors alone on purpose: a default-src would block the
-        # inline theme script in index.html and the style tags the toast and
-        # menu libraries add at runtime. Never send Referrer-Policy no-referrer
-        # from here: the UI's own writes would then carry Origin null, which the
-        # server refuses on plain HTTP.
+        # No other site may show these pages in a frame. Inside a frame the
+        # UI's requests still carry the UI's own Origin, so the server cannot
+        # tell a click that a hostile page tricked the user into from one the
+        # user meant. The headers are set in this location only. At server
+        # level they would be lost in any location that declares an add_header
+        # of its own, because such a location inherits none from the server
+        # level. They would also double what helmet, the server's
+        # security-header middleware, already sends on /api answers. The
+        # policy names frame-ancestors alone on purpose: a default-src rule
+        # would also block the inline theme script in index.html and the style
+        # tags that the toast and menu libraries add at runtime. Never send
+        # Referrer-Policy: no-referrer from here. The browser would then send
+        # Origin: null with the UI's own write requests, and the server refuses
+        # those on plain HTTP.
         add_header Content-Security-Policy "frame-ancestors 'none'" always;
         add_header X-Frame-Options "DENY" always;
         try_files $uri $uri/ /index.html;
     }
 
-    # The image's healthcheck asks here. nginx answers by itself, without the
-    # static files or the upstream, and the probe stays out of the log.
+    # The client image's HEALTHCHECK asks here. nginx answers by itself,
+    # without reading the static files or calling the server, and the probe
+    # stays out of the access log.
     location = /health/live {
         access_log off;
         default_type text/plain;
@@ -36,27 +41,33 @@ server {
 
     location /api/ {
         # The server writes a line for every API request already, and this
-        # log would add the query string it leaves out on purpose: a folder
-        # path or a search phrase. The price is the cross-site 403 below,
-        # which now leaves no line anywhere. The page and its assets stay
-        # logged.
+        # log would add the query string that the server leaves out on
+        # purpose: a folder path or a search phrase. The cost: the 403 that
+        # nginx answers below for a cross-site request never reaches the
+        # server, so it is now logged nowhere. Requests for the page and its
+        # assets stay logged.
         access_log off;
-        # Browsers mark a request cross-site only on loopback and HTTPS
-        # addresses. The server refuses those on its own, and answering here
-        # keeps them from reaching it at all. On a plain-HTTP LAN address there
-        # is no marker, and the server judges the Origin instead, against the
-        # X-Forwarded-Host below. Clients that send no header (curl, the
-        # extension worker) pass here.
+        # Browsers send the Sec-Fetch-Site header, which says whether a
+        # request is cross-site, only to loopback and HTTPS addresses. The
+        # server refuses cross-site requests on its own, and answering here
+        # keeps them from reaching it at all. To a plain-HTTP address on the
+        # local network (LAN) browsers send no such header, so the server
+        # compares the Origin header with the X-Forwarded-Host set below.
+        # Clients that send no Sec-Fetch-Site at all (curl, the Chrome
+        # extension's background worker) pass this check.
         if ($http_sec_fetch_site = "cross-site") {
             return 403;
         }
         proxy_pass http://server:3001;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        # The address the browser used, port included ($host drops it). With no
-        # Sec-Fetch-Site the server takes a write only from a page whose Origin
-        # is this address, a host in ALLOWED_HOSTS or a trusted origin. Host
-        # stays $host: the server's Host check reads it.
+        # The address the browser used, port included ($host drops the port).
+        # On a request with no Sec-Fetch-Site header, the server accepts a
+        # write only from a page whose Origin is this address, a host listed
+        # in ALLOWED_HOSTS, or a trusted origin: one in CORS_ORIGINS, an
+        # allowed Chrome extension, or localhost or 127.0.0.1 on a dev client
+        # port (3000, 4173 or 5173). Host stays $host, because the server's
+        # Host check reads it.
         proxy_set_header X-Forwarded-Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         # The server trusts one hop (TRUST_PROXY=1 in the compose stack) and

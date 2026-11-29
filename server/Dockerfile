@@ -32,22 +32,27 @@ FROM node:24-slim AS runtime
 # because YouTube breaks old releases, but a rebuild of a running deployment
 # must not silently swap the downloader underneath it: bump this argument when
 # you mean to. Nothing older than 2026.10.26: every earlier release pins a
-# brotli, a certifi or a urllib3 with a published advisory
-# (scripts/check-server-image.test.mjs). From that release on yt-dlp needs
-# Python 3.11, the version the bookworm base ships.
+# version of brotli, certifi or urllib3 that has a published security
+# advisory (scripts/check-server-image.test.mjs holds that floor). From that
+# release on yt-dlp needs Python 3.11, the version that Debian 12
+# (bookworm), the base of this image, ships.
 ARG YTDLP_VERSION=2026.11.23
 # A bare yt-dlp installs none of its dependencies: each one sits behind an
-# extra. The pin extras add them at the versions that release names, so the
-# pin above holds for the whole tree. `pin` is the default set, yt-dlp-ejs and
-# its challenge scripts among it; `pin-curl-cffi` is what `impersonate: true`
-# loads; `pin-deno` is the runtime the challenge scripts run in. yt-dlp finds
-# deno by itself and starts it with no permissions, so the YouTube player code
-# it runs reaches neither the network nor the environment, which holds the API
-# keys.
+# extra, a named set of optional dependencies given in square brackets. The
+# pin extras install them at the exact versions the pinned release lists, so
+# YTDLP_VERSION above pins the whole dependency tree. `pin` is the default
+# set, with yt-dlp-ejs among it: the scripts that solve the JavaScript
+# challenges YouTube sets before it serves a video. `pin-curl-cffi` adds
+# curl_cffi, the library that `impersonate: true` loads. `pin-deno` adds deno,
+# the JavaScript runtime those challenge scripts run in. yt-dlp finds deno by
+# itself and starts it with no permissions, so the YouTube player code it runs
+# reaches neither the network nor the environment, which holds secrets such as
+# API_TOKEN and OPENAI_API_KEY.
 ARG YTDLP_EXTRAS=pin,pin-curl-cffi,pin-deno
 
-# Wheels only (--only-binary): nothing compiles from a source archive as root,
-# and a platform that lacks a wheel fails the build with the package's name.
+# Prebuilt wheels only (--only-binary=:all:): pip never builds a package from
+# its source archive as root, and on a platform with no wheel for a package
+# the build fails and names that package.
 RUN corepack enable \
     && apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -71,12 +76,12 @@ COPY chrome-extension/package.json ./chrome-extension/
 COPY test-infra/package.json ./test-infra/
 # Production dependencies only, and no lifecycle scripts: nothing the server
 # needs at runtime has a postinstall step, and skipping them keeps the build
-# from executing package code as root. The filter keeps the install to the
-# server and the workspace package it runs on (shared): without it the image
-# carried the client's packages and the test tooling as well. A plain --filter
-# would follow the server's devDependencies into test-infra, and
-# --fail-if-no-match turns a renamed package into a failed build instead of an
-# empty install.
+# from executing package code as root. --filter-prod keeps the install to the
+# server and the one workspace package it runs on (shared): without it the
+# image carried the client's packages and the test tooling as well. A plain
+# --filter would also follow the server's devDependencies, which lead into
+# test-infra. --fail-if-no-match turns a renamed package into a failed build
+# instead of an empty install.
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
     --filter-prod 'video-search-server...' --fail-if-no-match
 
@@ -95,14 +100,16 @@ EXPOSE 3001
 # Video folders must be writable by this user: the folder index and archive
 # live next to the videos. See docs/DEPLOYMENT.md.
 USER node
-# Liveness only: /health/live answers while Elasticsearch is down, so a cluster
-# outage does not mark this container unhealthy. Docker reports the state
-# (docker compose ps, up --wait) and restarts nothing. The slim base has no
-# curl, so node asks; 127.0.0.1 reaches both binds the docs describe, the
-# default loopback and the 0.0.0.0 the compose stack sets. The start period
-# covers a boot that restores a long queue. No --start-interval: Docker Engine
-# 24 and older refuse the flag, and the whole build with it, while Engine 27
-# and later probe every 5 s during the start period without being asked.
+# A liveness probe only, asking whether the process is up: /health/live
+# answers while Elasticsearch is down, so a cluster outage does not mark this
+# container unhealthy. Docker reports the state (in docker compose ps and in
+# up --wait) and restarts nothing. The slim base has no curl, so the probe
+# uses node's fetch. 127.0.0.1 works for both bind addresses the docs
+# describe: the default loopback and the 0.0.0.0 the compose stack sets. The
+# 60 s start period leaves room for a boot that restores a long download
+# queue. No --start-interval: Docker Engine 24 and older refuse the flag, and
+# the whole build with it, while Engine 27 and later probe every 5 s during
+# the start period without being asked.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health/live').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "server/dist/server/src/index.js"]

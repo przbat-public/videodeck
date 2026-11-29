@@ -14,10 +14,12 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     # json-file is Docker's default log driver, and it never rotates on its own.
-    # Each request the stack serves leaves a line, so an uncapped log grows on
-    # the Docker disk that holds es-data too, the disk whose flood stage turns
-    # the index read-only. Five files of 10 MB keep the newest 50 MB of each
-    # container's log. The other two services carry the same cap.
+    # Each request the stack serves leaves a line, so an uncapped log keeps
+    # growing on the Docker disk, the same disk that holds the es-data volume.
+    # Once that disk fills past Elasticsearch's flood-stage watermark (95
+    # percent by default), Elasticsearch makes the index read-only. Five files
+    # of 10 MB keep the newest 50 MB of each container's log. The other two
+    # services carry the same cap.
     logging:
       driver: json-file
       options:
@@ -88,8 +90,12 @@ services:
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-}
       - SUMMARY_PROVIDER=${SUMMARY_PROVIDER:-}
-      # The settings the server's 403s name: the hosts browsers may use, extra
-      # same-site origins, and the exact extension ids (unset lets any in)
+      # The server's 403 answers name the setting that would let a refused
+      # request in, so each of these reaches the server from the .env file:
+      # ALLOWED_HOSTS for the host names browsers may use beyond loopback,
+      # CORS_ORIGINS for extra origins on the same site, and EXTENSION_ORIGINS
+      # for the exact Chrome extension origins allowed in, written as
+      # chrome-extension://<id> (left unset, any extension gets in)
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-}
       - EXTENSION_ORIGINS=${EXTENSION_ORIGINS:-}
