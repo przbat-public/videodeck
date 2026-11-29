@@ -82,10 +82,30 @@ describe('adoptOriginalSubtitles', () => {
     expect(lines).toEqual([]);
   });
 
-  it('never replaces a subtitle when it only fills gaps, as a repair does', async () => {
+  it('never replaces or removes an archived subtitle when it only fills gaps, as a repair does', async () => {
+    // An archived `-orig` file is one written after a folder's language was
+    // set to `en-orig` by hand, and set back to `en` later
     await seed({ [`${STEM}.en.vtt`]: TRANSLATED, [`${STEM}.en-orig.vtt`]: ORIGINAL });
 
     const lines = await adoptOriginalSubtitles(dir, STEM, ['en'], 'fill-gaps', new Set());
+
+    expect(await read(`${STEM}.en.vtt`)).toBe(TRANSLATED);
+    expect(await read(`${STEM}.en-orig.vtt`)).toBe(ORIGINAL);
+    expect(lines).toEqual([]);
+  });
+
+  it('drops the original-language captions a gap-filling run wrote next to an existing subtitle', async () => {
+    // The repair found `en` in place and fetched only `en-orig`: no gap to fill
+    await seed({ [`${STEM}.en.vtt`]: TRANSLATED, [`${STEM}.en-orig.vtt`]: ORIGINAL });
+
+    const lines = await adoptOriginalSubtitles(
+      dir,
+      STEM,
+      ['en'],
+      'fill-gaps',
+      new Set(),
+      new Set([`${STEM}.en-orig.vtt`]),
+    );
 
     expect(await read(`${STEM}.en.vtt`)).toBe(TRANSLATED);
     expect(await exists(`${STEM}.en-orig.vtt`)).toBe(false);
@@ -168,7 +188,13 @@ describe('adoptOriginalSubtitles', () => {
 });
 
 describe('adoptOriginalSubtitlesInPlace', () => {
-  const download = { type: 'download' as const, videoId: VIDEO_ID, subLangs: ['en'], requestsHumanSubtitles: true };
+  const download = {
+    type: 'download' as const,
+    videoId: VIDEO_ID,
+    subLangs: ['en'],
+    requestsHumanSubtitles: true,
+    writtenFiles: [] as string[],
+  };
 
   it('finds the stem a download wrote from its original-language captions', async () => {
     // No info.json: a folder may turn it off with --no-write-info-json
@@ -284,7 +310,11 @@ describe('adoptOriginalSubtitlesInPlace', () => {
       '20260101_Older name.pl-orig.vtt': ORIGINAL,
     });
 
-    const lines = await adoptOriginalSubtitlesInPlace({ ...repair, subLangs: ['pl', 'en'] });
+    const lines = await adoptOriginalSubtitlesInPlace({
+      ...repair,
+      subLangs: ['pl', 'en'],
+      writtenFiles: ['20260101_Older name.en-orig.vtt', '20260101_Older name.pl-orig.vtt'],
+    });
 
     expect(await read('20260101_Older name.en.vtt')).toBe(TRANSLATED);
     expect(await read('20260101_Older name.pl.vtt')).toBe(ORIGINAL);

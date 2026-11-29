@@ -49,8 +49,8 @@ export function originalCaptionsOf(selector: string): string | undefined {
 /**
  * `fresh`: the run wrote the plain file as well (a download, or a staged run
  * before its merge), so machine captions there make way for the
- * original-language ones. `fill-gaps`: the plain file can be an archived one
- * (a sidecar repair), which is never replaced.
+ * original-language ones. `fill-gaps`: either file can be an archived one (a
+ * sidecar repair), which is never replaced or removed.
  */
 export type AdoptMode = 'fresh' | 'fill-gaps';
 
@@ -73,6 +73,7 @@ async function adoptLanguage(
   lang: string,
   mode: AdoptMode,
   humanLangs: ReadonlySet<string>,
+  writtenByRun: ReadonlySet<string>,
 ): Promise<string[]> {
   const original = `${lang}${ORIGINAL_SUFFIX}`;
   const plainName = `${stem}.${lang}.vtt`;
@@ -93,9 +94,13 @@ async function adoptLanguage(
       await fs.rename(orig, plain);
       return [`saved the original-language ${lang} captions (${original}) as the ${lang} subtitles`];
     }
-    if (mode === 'fresh' && !humanLangs.has(lang)) {
-      await fs.rename(orig, plain);
-    } else {
+    if (mode === 'fresh') {
+      // Both files came from this run: machine captions make way for the
+      // original-language ones, a human track stays
+      await (humanLangs.has(lang) ? fs.unlink(orig) : fs.rename(orig, plain));
+    } else if (writtenByRun.has(originalName)) {
+      // The run found the plain file in place and fetched the `-orig` one
+      // anyway; one it did not write is archived, and stays
       await fs.unlink(orig);
     }
     return [];
@@ -112,8 +117,11 @@ async function adoptLanguage(
  * - both, in `fresh` mode, and `lang` not in `humanLangs`: the `-orig` file
  *   replaces the plain one, which may be a translation from another audio
  *   track;
- * - otherwise (a human track, or `fill-gaps` mode): the plain file stays and
- *   the `-orig` one is removed.
+ * - both, in `fresh` mode, and `lang` a human track: the plain file stays and
+ *   the `-orig` one is removed;
+ * - both, in `fill-gaps` mode: the plain file stays, and the `-orig` one is
+ *   removed only when this run wrote it (`writtenByRun`, the file names yt-dlp
+ *   announced), since an `-orig` file it did not write is archived.
  *
  * Only regular files count, and a link is never followed or moved. The names
  * are built from a stem that is one path segment, so nothing outside `dir` is
@@ -127,6 +135,7 @@ export async function adoptOriginalSubtitles(
   subLangs: readonly string[],
   mode: AdoptMode,
   humanLangs: ReadonlySet<string>,
+  writtenByRun: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   if (!isSafeVideoStem(stem)) {
     return [`left the subtitles alone: ${JSON.stringify(stem)} is not a usable file name`];
@@ -134,7 +143,7 @@ export async function adoptOriginalSubtitles(
   const lines: string[] = [];
   for (const lang of new Set(subLangs)) {
     if (originalCaptionsOf(lang) !== undefined) {
-      lines.push(...(await adoptLanguage(dir, stem, lang, mode, humanLangs)));
+      lines.push(...(await adoptLanguage(dir, stem, lang, mode, humanLangs, writtenByRun)));
     }
   }
   return lines;
@@ -151,6 +160,8 @@ export interface InPlaceRun {
   subLangs: readonly string[];
   /** Whether the run asked yt-dlp for human tracks (no `--no-write-subs`) */
   requestsHumanSubtitles: boolean;
+  /** The file names the run announced with `[download] Destination:` */
+  writtenFiles: readonly string[];
 }
 
 /**
@@ -218,7 +229,14 @@ export async function adoptOriginalSubtitlesInPlace(run: InPlaceRun): Promise<st
   if (run.type !== 'download') {
     return run.baseName === undefined
       ? []
-      : adoptOriginalSubtitles(run.folderPath, run.baseName, run.subLangs, 'fill-gaps', new Set());
+      : adoptOriginalSubtitles(
+          run.folderPath,
+          run.baseName,
+          run.subLangs,
+          'fill-gaps',
+          new Set(),
+          new Set(run.writtenFiles),
+        );
   }
   const stem = await findDownloadStem(run, originals);
   if (stem === undefined) {

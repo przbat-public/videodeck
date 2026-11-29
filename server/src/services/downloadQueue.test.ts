@@ -1165,6 +1165,7 @@ describe('DownloadQueue', () => {
         baseName: undefined,
         subLangs: ['en'],
         requestsHumanSubtitles: true,
+        writtenFiles: [],
       });
       expect(mockedAdoptInPlace.mock.invocationCallOrder[0]).toBeLessThan(afterJob.mock.invocationCallOrder[0] ?? 0);
     });
@@ -1172,6 +1173,9 @@ describe('DownloadQueue', () => {
     it("hands a sidecar repair its stem and the folder's subtitle options", async () => {
       const options = { ...DEFAULT_DOWNLOAD_OPTIONS, subLangs: ['pl'], extraArgs: ['--no-write-subs'] };
       only([request('s', { type: 'repair', baseName: '20240101_s', options })]);
+      // The files the run wrote, as yt-dlp announces them: the step removes
+      // only an `-orig` file this run wrote, never an archived one
+      spawned().process.output('[download] Destination: ./20240101_s.pl-orig.vtt\n');
 
       spawned().process.exit(0);
       await flush();
@@ -1182,6 +1186,7 @@ describe('DownloadQueue', () => {
           baseName: '20240101_s',
           subLangs: ['pl'],
           requestsHumanSubtitles: false,
+          writtenFiles: ['20240101_s.pl-orig.vtt'],
         }),
       );
     });

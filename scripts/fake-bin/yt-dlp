@@ -275,18 +275,23 @@ function writeSidecar(file, body) {
   writeFileSync(target(file), body);
 }
 
-/** A subtitle or a thumbnail: deleted, then fetched again; `fetch` returns null when YouTube refused the file */
+/**
+ * A subtitle or a thumbnail: deleted, then fetched again; `fetch` returns null
+ * when YouTube refused the file. True when the file was written.
+ */
 function refetch(file, fetch) {
   if (existsSync(target(file))) {
     if (noOverwrites) {
-      return;
+      return false;
     }
     rmSync(target(file));
   }
   const body = fetch();
-  if (body !== null) {
-    writeFileSync(target(file), body);
+  if (body === null) {
+    return false;
   }
+  writeFileSync(target(file), body);
+  return true;
 }
 
 if (!skipDownload) {
@@ -329,13 +334,18 @@ if (writeSubs) {
   const subtitleBody = 'WEBVTT\n\n00:00.000 --> 00:01.000\nDeep test subtitle line.\n';
   const throttled = [];
   for (const lang of subLangs) {
-    refetch(`${baseName}.${lang}.vtt`, () => {
+    const written = refetch(`${baseName}.${lang}.vtt`, () => {
       if (!RATE_LIMITED_SUB_LANGS.has(lang)) {
         return subtitleBody;
       }
       throttled.push(lang); // reported below, after the languages that did answer
       return null;
     });
+    if (written) {
+      // The real binary announces every subtitle it writes this way; the
+      // queue reads these lines to learn which files the run wrote
+      console.log(`[download] Destination: ${baseName}.${lang}.vtt`);
+    }
   }
   for (const lang of throttled) {
     console.error(`WARNING: Unable to download video subtitles for '${lang}': HTTP Error 429: Too Many Requests`);

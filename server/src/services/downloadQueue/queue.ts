@@ -1056,6 +1056,8 @@ export class DownloadQueue extends EventEmitter {
         baseName: job.baseName,
         subLangs: requestedSubLangs(job),
         requestsHumanSubtitles: requestsHumanSubtitles(job),
+        // Read before finish() forgets them: which -orig files this run wrote
+        writtenFiles: [...(this.jobFiles.get(job.id) ?? [])],
       });
       for (const line of lines) {
         this.appendLog(job, line);
