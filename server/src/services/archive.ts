@@ -14,7 +14,8 @@ import { ARCHIVE_FILE, type FolderIndex } from './folderIndex';
  * Everything here follows one rule: the disk decides. The archive is rewritten
  * from the folder index, never the other way around, and never while the folder
  * looks like an unmounted drive. This is also the only place that removes a
- * line: the automatic paths (the post-job refresh, an index rebuild) only add.
+ * line. The code that runs without anyone asking (the folder index refresh
+ * after a queue job, an index rebuild) only adds lines.
  */
 
 /** What the archive and the disk disagree about */

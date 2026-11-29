@@ -29,9 +29,10 @@ vi.mock('./folderIndex', async () => ({
   ...(await vi.importActual<typeof import('./folderIndex')>('./folderIndex')),
   refreshIndex: vi.fn(),
 }));
-// Stubs the scanner: these tests are about the post-job hook, its verdict and
-// its retries. The scanner's own wait for a reindex in flight is tested in
-// videoScanner.test.ts and in the deep server suite.
+// Stubs the scanner: these tests are about the post-job hook, its check that
+// flags an incomplete job, and its retries. The scanner's own wait for a
+// reindex in flight is tested in videoScanner.test.ts and in
+// deepServer.integration.test.ts.
 vi.mock('./videoScanner', () => ({
   folderReindexInFlight: vi.fn(),
   indexVideosFromDisk: vi.fn(),
@@ -41,9 +42,10 @@ vi.mock('../utils/fsUtils', async () => ({
   removePartialDownloads: vi.fn(),
   writeTextAtomic: vi.fn(),
 }));
-// The staged-run file work has its own tests (refreshStaging.test.ts) and the
-// journeys run it for real; here it is instant, so the queue's own timing is
-// what these tests observe.
+// The file work of a staged run (an update or a comment repair that writes
+// into the staging directory) has its own tests (refreshStaging.test.ts), and
+// the client journeys run it for real; here it is instant, so the queue's own
+// timing is what these tests observe.
 vi.mock('./refreshStaging', async () => ({
   ...(await vi.importActual<typeof import('./refreshStaging')>('./refreshStaging')),
   commitStagedRefresh: vi.fn(),
@@ -191,8 +193,9 @@ describe('indexChangedVideos', () => {
   });
 
   it('re-reads the stem a repair worked on, whatever its info.json mtime', async () => {
-    // A sidecar repair keeps the info.json it finds (--no-overwrites), so
-    // the mtime window alone never sees the subtitle it fetched
+    // A sidecar repair keeps the info.json it finds (--no-overwrites), so a
+    // refresh that re-reads only the info.json files modified since the job
+    // started would never see the subtitle it fetched
     mockedRefreshIndex.mockResolvedValue({ index: { ...indexFile([]), builtAt: 'x' }, changed: [], removed: [] });
     const repair: QueueJob = { ...job, type: 'repair', baseName: '20250101_Existing' };
 
@@ -465,8 +468,9 @@ describe('indexChangedVideos', () => {
 
   it('leaves a download alone when its media landed in a folder that already had an index', async () => {
     // The enqueue route builds the folder index before the job runs, so the
-    // index on disk never lists the video the job is downloading; the verdict
-    // has to come from the index the post-job refresh returns
+    // index on disk never lists the video the job is downloading; the check
+    // that flags a missing download has to read the index that the folder
+    // index refresh after the job returns
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'queue-verify-indexed-'));
     try {
       await loadIndex(dir);
@@ -598,8 +602,8 @@ describe('buildYtDlpArgs', () => {
 
     expect(args).toContain('--skip-download');
     expect(args).toContain('--no-playlist');
-    // Into the job's staging directory: the refresh is merged into the
-    // archive afterwards, never written over it
+    // Into the job's staging directory: the update's output is merged into
+    // the archived files afterwards, never written over them
     expect(args[args.indexOf('-o') + 1]).toBe('.videodeck-staging/job-1/20240101_Old_Title.%(ext)s');
     expect(args).not.toContain('--download-archive');
     expect(args).not.toContain('--restrict-filenames');
@@ -1009,9 +1013,9 @@ describe('DownloadQueue', () => {
     });
 
     it('merges nothing for an update cancelled while it waited for its post-job hook', async () => {
-      // The first job's hook holds the folder's chain, so the second one
-      // waits with no process left; a cancel then has to keep its staged
-      // files out of the archive
+      // Post-job hooks run one at a time per folder. The first job's hook is
+      // held, so the second job waits for its own hook with no process left,
+      // and a cancel then has to keep its staged files out of the channel folder
       let releaseFirst = (): void => undefined;
       afterJob.mockImplementationOnce(
         () =>
@@ -1048,7 +1052,8 @@ describe('DownloadQueue', () => {
     });
 
     it('keeps the staging of the other live jobs when one discards its own', async () => {
-      // The active set is what spares a concurrent staged run's directory
+      // removeStaging gets the ids of the live jobs, which is what keeps the
+      // staging directory of a concurrent staged run
       const [first, second] = queue.enqueue([update('a'), update('b')]);
 
       spawned(0).process.exit(1);
@@ -1089,7 +1094,7 @@ describe('DownloadQueue', () => {
 
     it('tells the commit when the folder turned human subtitle tracks off', async () => {
       // --no-write-subs makes yt-dlp write machine captions under the name of
-      // a human track the archive holds
+      // a human track the archived files hold
       const options = { ...DEFAULT_DOWNLOAD_OPTIONS, extraArgs: ['--no-write-subs'] };
       only([update('a', { options })]);
 
@@ -2013,8 +2018,9 @@ describe('DownloadQueue', () => {
   describe('scheduling', () => {
     // start() can refuse a job before any spawn: a stem that is not a single
     // path segment, an update without the stem it rewrites. The job then
-    // finishes as an error from inside the pump, and that finish pumps again,
-    // so the limits have to hold through the nested pass.
+    // finishes as an error from inside the pump (the loop that starts queued
+    // jobs), that finish calls the pump again, and the limits have to hold
+    // through that nested call.
     it('keeps both download limits when the pump starts a job that is refused', () => {
       queue.enqueue([
         request('a', { folderPath: '/videos/channel-b', baseName: '../escape' }),
@@ -2290,10 +2296,10 @@ describe('queue state persistence', () => {
   });
 
   it('records a cancel that lands while an older snapshot is still being written', async () => {
-    // The dedup compared each snapshot with the last write that had landed,
-    // not with the last one queued: a cancel whose snapshot matched the file
-    // as it was before the in-flight write was skipped, and the job came back
-    // after the next restart.
+    // The state writer skips a snapshot equal to the previous one. It compared
+    // each snapshot with the last write that had finished, not with the last
+    // one queued: a cancel whose snapshot matched the file as it was before the
+    // write in flight was skipped, and the job came back after the next restart.
     const writes: Array<{ text: string; release: () => void }> = [];
     mockedWriteTextAtomic.mockImplementation(
       (_file, text) =>

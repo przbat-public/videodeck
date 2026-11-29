@@ -75,7 +75,10 @@ function rollingAutoCaptions(lines: string[]): string {
   return cues.join('\n');
 }
 
-/** Past V8's longest string (536,870,888 code units on Node 24), so the file cannot be read as one */
+/**
+ * Past the longest string V8 (Node's JavaScript engine) can hold, 536,870,888
+ * code units on Node 24, so the file cannot be read as one
+ */
 const PAST_STRING_LIMIT_BYTES = 600 * 1024 * 1024;
 
 /** A FileHandle stand-in for a file of `size` bytes that starts with `head` */
@@ -273,7 +276,7 @@ describe('videoScanner', () => {
       expect(found.thumbnailFile).toBeUndefined();
     });
 
-    it('takes a .png, .jpeg or variant thumbnail, the rule the folder console counts by', () => {
+    it('takes a .png, .jpeg or variant thumbnail, the rule the channel console counts by', () => {
       // The console counted these as thumbnails while the index skipped the
       // video for missing one, so it showed no gap and offered no repair
       const thumbnailOf = (...images: string[]) =>
@@ -504,7 +507,7 @@ describe('videoScanner', () => {
       expect(mockedFs.readFile).not.toHaveBeenCalled();
     });
 
-    it('indexes a video whose info.json is past the string limit, from its head and without comments', async () => {
+    it('indexes a video whose info.json is too large to read as one string, from its first bytes and without comments', async () => {
       // readFile fails on such a file the way Node does, and the video left
       // search; its head still names the id and the title yt-dlp writes first
       const stem = '20231201_Huge_video_hugeVideo01';
@@ -525,7 +528,7 @@ describe('videoScanner', () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
-    it('skips a video whose info.json is past the string limit and names no id in its head, unread', async () => {
+    it('skips a video whose info.json is too large to read as one string and names no id in its first bytes, unread', async () => {
       const stem = '20231201_Huge_video';
       mockedFs.stat.mockResolvedValue({ size: PAST_STRING_LIMIT_BYTES } as Stats);
       mockedFs.readFile.mockRejectedValue(new RangeError('Invalid string length'));

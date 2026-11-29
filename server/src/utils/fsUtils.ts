@@ -113,7 +113,7 @@ export async function writeTextFileAtomic(folderPath: string, fileName: string, 
   await writeTextAtomicPrivate(containedFilePath(folderPath, fileName, 'write'), text);
 }
 
-/** Remove `fileName` inside `folderPath` (a missing one too), refused when it resolves outside */
+/** Remove `fileName` inside `folderPath`, with no error when it is missing; refused when it resolves outside */
 export async function removeContainedFile(folderPath: string, fileName: string): Promise<void> {
   await fs.rm(containedFilePath(folderPath, fileName, 'remove'), { force: true });
 }

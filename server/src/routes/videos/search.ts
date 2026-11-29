@@ -22,9 +22,10 @@ import { parseNonNegativeInt, parseOffset, parseSortOption } from './helpers';
 // to that category's folders; an unknown category matches no folder at all.
 export const search: RouteHandler<NoParams, SearchResponse> = async (req, res) => {
   // A new phrase aborts the browser's previous fetch, and the search behind it
-  // should stop too. The response's close is the moment the client left: the
-  // request's fires as soon as its body has been read. Registered before the
-  // first await, so a client gone during the category lookup counts as well.
+  // should stop too. The response's 'close' event marks the moment the client
+  // left; the request's 'close' event fires as soon as its body has been read,
+  // so it cannot tell. The listener is registered before the first await, so a
+  // client that leaves during the category lookup is noticed as well.
   const clientGone = new AbortController();
   res.on('close', () => {
     if (!res.writableFinished) {
@@ -45,9 +46,10 @@ export const search: RouteHandler<NoParams, SearchResponse> = async (req, res) =
     const { videos, total: totalCount } = await getVideos(query, sort, folderPaths, options);
     res.json({ videos, totalCount });
   } catch (error) {
-    // Nobody is left to answer, and the transport's RequestAbortedError reads
-    // as an unreachable cluster: handed on, it would arm the fail-fast window
-    // and refuse every reader's next search for five seconds
+    // Nobody is left to answer. The Elasticsearch client's RequestAbortedError
+    // also looks like an unreachable cluster: passed on to the error handler,
+    // it would mark Elasticsearch as down, and every reader's next search
+    // would be refused for five seconds (FAIL_FAST_WINDOW_MS in connection.ts)
     if (clientGone.signal.aborted) {
       return;
     }

@@ -11,8 +11,9 @@ interface VideoSummaryProps {
 }
 
 /**
- * Whether a request left focus with no home: on the page body, or still in
- * the section, where a browser that keeps focus on a disabled button leaves it
+ * Whether the request left keyboard focus in no useful place: on the page
+ * body, or still inside the section (a browser that keeps focus on a button
+ * after disabling it leaves focus there)
  */
 function focusWasDropped(section: HTMLElement | null): boolean {
   const active = document.activeElement;
@@ -20,16 +21,19 @@ function focusWasDropped(section: HTMLElement | null): boolean {
 }
 
 /**
- * The AI summary of a video page. Opening the page only reads: a stored
- * summary shows at once, and without one the section offers the button that
- * makes it, when the server has a provider to ask.
+ * The AI summary section of a video page. Opening the page only reads the
+ * stored summary (a GET), which shows at once. When none is stored, the
+ * section shows the "Generate summary" button, but only if the server has an
+ * AI provider configured.
  *
- * The status region is mounted with the section, empty until the button's
- * request runs: a live region created together with its text is not
- * announced, so the generating text has to appear inside one already there.
- * It stays outside the busy part, the summary, error and button the request
- * replaces: a screen reader may hold back every change inside a busy element
- * until it clears, and the region's text would come and go unread.
+ * The `role="status"` live region (an element whose new text a screen reader
+ * reads out) is mounted with the section and stays empty until the button's
+ * request runs. A live region added to the page together with its text is not
+ * announced, so "Generating summary..." has to appear inside a region that is
+ * already there. That region sits outside the `aria-busy` wrapper, which holds
+ * the summary, the error and the button, the parts the request replaces. A
+ * screen reader may hold back every change inside a busy element until it is
+ * no longer busy, so a status text placed inside it would come and go unread.
  */
 export default function VideoSummary({ baseName, subtitlePath }: VideoSummaryProps): JSX.Element | null {
   const { t } = useTranslation();
@@ -41,11 +45,12 @@ export default function VideoSummary({ baseName, subtitlePath }: VideoSummaryPro
   const generateRef = useRef<HTMLButtonElement>(null);
   const wasGeneratingRef = useRef(false);
 
-  // The request disables the button, and focus falls to the page body. Its
-  // answer gives focus a home: the summary it made, read out as it gets
-  // focus, or the button again for a retry. A read on mount moves nothing,
-  // and neither does an answer that finds focus where the user has since put
-  // it; the page does not scroll back to the section either.
+  // The request disables the button, and focus falls to the page body. When
+  // the POST answers, focus moves to a useful place: the new summary, which a
+  // screen reader reads out as it receives focus, or the button again so the
+  // user can retry. The GET when the page opens never moves focus. Neither
+  // does an answer that arrives after the user has moved focus elsewhere, and
+  // the page does not scroll back to the section either.
   useEffect(() => {
     if (wasGeneratingRef.current && !state.generating && focusWasDropped(sectionRef.current)) {
       (state.summary === null ? generateRef.current : summaryRef.current)?.focus({ preventScroll: true });
@@ -53,7 +58,7 @@ export default function VideoSummary({ baseName, subtitlePath }: VideoSummaryPro
     wasGeneratingRef.current = state.generating;
   }, [state.generating, state.summary]);
 
-  // Nothing to show yet (the read is in flight) or ever (no subtitles, no provider)
+  // Nothing to show yet (the GET is still running) or at all (no subtitles, or no AI provider configured)
   if (!subtitlePath || (state.summary === null && !offerGenerate && state.error === null)) {
     return null;
   }

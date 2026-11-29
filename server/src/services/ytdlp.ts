@@ -13,10 +13,11 @@ import { STAGING_DIR, usesStaging } from './refreshStaging';
  */
 
 /**
- * How a download names its files. The id ends the name: under
+ * How a download names its files. The video id ends the name: under
  * --restrict-filenames, titles that differ only in letters outside ASCII, in
- * punctuation or in case (on a case-insensitive drive) sanitize to one name,
- * and a second video of the same day then took over the first one's sidecars.
+ * punctuation or in case (on a case-insensitive drive) become the same name
+ * after sanitizing, and a second video of the same day then took over the
+ * first one's sidecar files.
  * Older files keep their `<upload_date>_<title>` names; updates and repairs
  * reuse whatever stem a video has.
  */
@@ -131,11 +132,12 @@ export interface YtDlpJobSpec {
 
 /**
  * Where a metadata run writes. An update and a comment repair write into
- * their own staging directory (refreshStaging.ts merges the result into the
- * archive), a sidecar repair writes in place under --no-overwrites. The
- * in-place value starts with `./`: yt-dlp reads `TYPES:TEMPLATE` from the head
- * of -o, so a stem such as `Description:My talk` would set one type's template
- * and leave the run without a default one.
+ * their own staging directory, and refreshStaging.ts merges the result into
+ * the video's existing files. A repair of missing sidecar files writes
+ * straight into the channel folder, with --no-overwrites. That in-place
+ * template starts with `./`: yt-dlp reads an optional `TYPES:TEMPLATE` prefix
+ * at the start of -o, so a stem such as `Description:My talk` would set the
+ * template of one file type only and leave the run without a default one.
  */
 function metadataOutput(job: YtDlpJobSpec, baseName: string): string {
   const file = `${escapeOutputTemplate(baseName)}.%(ext)s`;
@@ -150,10 +152,10 @@ function metadataOutput(job: YtDlpJobSpec, baseName: string): string {
 
 export function buildYtDlpArgs(job: YtDlpJobSpec): string[] {
   const options = job.options ?? DEFAULT_DOWNLOAD_OPTIONS;
-  // Last line before spawn: the stem lands inside a path template that yt-dlp
-  // also runs through expandvars, and every caller (index lookup, restored
-  // state file, the next one somebody adds) goes through here, so an unusable
-  // stem stops at this boundary.
+  // Last check before spawn: the stem goes into a path template that yt-dlp
+  // also runs through Python's os.path.expandvars, and every caller (index
+  // lookup, restored state file, the next one somebody adds) goes through
+  // here, so an unusable stem is stopped here.
   if (job.baseName !== undefined && !isTemplateSafeStem(job.baseName)) {
     throw new Error('refusing yt-dlp output template: baseName must be a single path segment without $');
   }
@@ -182,16 +184,17 @@ export function buildYtDlpArgs(job: YtDlpJobSpec): string[] {
     // repair went looking for, so consulting it here would skip the very work
     // the job exists to do.
     //
-    // A sidecar repair passes --no-overwrites, because yt-dlp's default is
-    // destructive for an archive: it rewrites the info.json (a repair asks for
-    // no comment section, so the archived comments went with it) and deletes
-    // a subtitle or a thumbnail before fetching it again (a 429 under -i then
-    // left it gone while the job reported success). With the flag yt-dlp keeps
-    // every file already there and writes only what is missing, which is what
-    // a repair is for. A comment repair cannot take it: the old info.json
-    // would win, and the fresh comment list would be thrown away. It writes
-    // into its staging directory instead, and refreshStaging.ts merges the
-    // fresh comment list with the archived one.
+    // A repair of missing sidecar files passes --no-overwrites, because
+    // yt-dlp's default is destructive for archived files. It rewrites the
+    // info.json (such a repair asks for no comment section, so the archived
+    // comments were lost with it), and it deletes a subtitle or a thumbnail
+    // before fetching it again (an HTTP 429 Too Many Requests answer under -i
+    // then left it gone while the job reported success). With the flag
+    // yt-dlp keeps every file already there and writes only what is missing,
+    // which is what a repair is for. A comment repair cannot use the flag:
+    // the old info.json would win, and the fresh comment list would be thrown
+    // away. It writes into its staging directory instead, and
+    // refreshStaging.ts merges the fresh comment list with the archived one.
     return [
       '--ignore-config',
       '-i',
@@ -234,10 +237,11 @@ export function buildYtDlpArgs(job: YtDlpJobSpec): string[] {
  * answer 500 even though every remaining video was fetched.
  *
  * `raise_incomplete_data` keeps `-i` from going too far. Without it,
- * "Incomplete data received" on a continuation page is a warning after three
- * retries: yt-dlp stops paging and exits 0 with the pages it had, and the
- * caller replaced list.json with the newest part of the channel. With it the
- * run fails, and the list on disk stays as it was.
+ * "Incomplete data received" on a continuation page (a later page of the
+ * channel listing) is only a warning after three retries: yt-dlp stops paging
+ * and exits 0 with the pages it had, and the caller replaced list.json with
+ * the newest part of the channel. With it the run fails, and the list on disk
+ * stays as it was.
  */
 export function buildPlaylistArgs(channelUrl: string): string[] {
   return [
@@ -254,17 +258,19 @@ export function buildPlaylistArgs(channelUrl: string): string[] {
 /** Wall-clock limit for a playlist fetch (huge channels are slow) */
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 /**
- * Stdout cap: bounds memory for pathological channels (NDJSON is tiny per
- * line). A run that passes it is killed and rejected: the part that fit is a
- * cut listing, and a caller that stored it would lose the older videos.
+ * Stdout cap: bounds memory for pathological channels (yt-dlp prints
+ * newline-delimited JSON, NDJSON, and each line is tiny). A run whose output
+ * exceeds it is killed and rejected: the part that fit is a cut listing, and
+ * a caller that stored it would lose the older videos.
  */
 const MAX_STDOUT_BYTES = 64 * 1024 * 1024;
 /**
  * Stderr cap: a failed run reports the end of its stderr, where yt-dlp prints
- * the ERROR line. The callers are the channel listing and the version probe
- * (queue jobs spawn on their own and keep a tail of lines). Whatever they
- * wrote there stayed in memory until the run ended, and a failed listing
- * logged all of it; the probe drops its error and logs a fixed warning.
+ * the ERROR line. The callers of runYtDlp are the channel listing and the
+ * version probe (queue jobs spawn yt-dlp themselves and keep only the last
+ * lines of their output). Without the cap, everything a run wrote to stderr
+ * stayed in memory until the run ended, and a failed listing logged all of
+ * it; the version probe drops its error and logs a fixed warning.
  */
 const MAX_STDERR_BYTES = 64 * 1024;
 
@@ -274,9 +280,9 @@ function keepLastBytes(buffer: Buffer, max: number): Buffer {
 }
 
 /**
- * A cut stderr tail from its first full line: the cut lands mid-line, maybe
- * mid-character. When the last line alone passes the cap there is no full
- * line, and the cut text stays as it is.
+ * A cut stderr tail, starting at its first full line: the cut falls
+ * mid-line, maybe mid-character. When the last line alone is longer than the
+ * cap there is no full line, and the cut text is kept as it is.
  */
 function fromFirstFullLine(text: string): string {
   const rest = text.slice(text.indexOf('\n') + 1);
@@ -288,7 +294,7 @@ function fromFirstFullLine(text: string): string {
  * unset, a bare name as it is (PATH finds it too), and a value with a path
  * separator resolved against the server's working directory. spawn would
  * resolve that one against the child's instead, and the queue starts each job
- * in its channel folder, so a relative value answered the boot check while
+ * in its channel folder, so a relative value passed the boot check while
  * every job failed with ENOENT. An empty value is passed on as it is: spawn
  * refuses it, so every job fails at its start and the boot warns.
  */
@@ -304,7 +310,7 @@ export function resolveYtDlpCommand(env: NodeJS.ProcessEnv = process.env): strin
  * Run yt-dlp to completion, resolving with its stdout or rejecting with a
  * message that includes the stderr tail. No shell is involved (`spawn` takes
  * an argument array), so channel URLs cannot inject commands. A hung yt-dlp
- * is killed after `RUN_TIMEOUT_MS`, and a run whose stdout passes
+ * is killed after `RUN_TIMEOUT_MS`, and a run whose stdout exceeds
  * `MAX_STDOUT_BYTES` is killed and rejected. Without a command it runs the binary YTDLP_PATH names
  * (resolveYtDlpCommand), the one the download queue spawns.
  */
@@ -339,7 +345,7 @@ export function runYtDlp(args: string[], cwd: string, options: { command?: strin
         child.kill('SIGKILL');
         if (settle()) {
           reject(
-            new Error(`${command} output passed ${MAX_STDOUT_BYTES / (1024 * 1024)} MiB; refusing the cut result`),
+            new Error(`${command} output over ${MAX_STDOUT_BYTES / (1024 * 1024)} MiB; refusing the partial result`),
           );
         }
         return;

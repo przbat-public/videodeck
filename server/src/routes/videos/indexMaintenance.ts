@@ -80,10 +80,11 @@ export const getRefreshStatus: RouteHandler<NoParams, ReindexStatus> = (_req, re
 // ?onlyMissing=1 reindexes only the folders whose cache does not exist in
 // Elasticsearch yet, so a swapped-in disk with a cache from a previous
 // session is searched immediately and only new folders are scanned.
-// POST (not GET) because starting a reindex is a side effect: a link or an
-// image on a foreign page sends a GET with no Origin, which the guard in
-// routes/http.ts cannot tell from curl on a plain-HTTP LAN address, while
-// every browser POST carries one.
+// POST (not GET) because starting a reindex is a side effect. A link or an
+// image on a foreign page sends a GET with no Origin header. On a plain-HTTP
+// address on the local network (LAN), where the browser sends no
+// Sec-Fetch-Site header either, the access check in routes/http.ts cannot tell
+// such a GET from a request by curl. Every browser POST carries an Origin.
 export const startRefresh: RouteHandler<
   NoParams,
   AcceptedResponse | ReindexConflictResponse | ApiError | IndexMaintenanceConflictResponse

@@ -4,12 +4,14 @@ import { useSyncExternalStore } from 'react';
  * Whether Elasticsearch is reachable, and whether it takes writes, as one
  * small store instead of a context.
  *
- * Two things feed the reachability: the `/health` poll (the banner owns that)
- * and any API answer that comes back with `code: 'elasticsearch_unavailable'`.
- * The second one matters because a user who hits search while the cluster is
- * down should see the banner in the same tick, not after the next poll. The
- * write refusal comes from the poll alone: a cluster that refuses writes still
- * answers every read.
+ * Three things decide whether Elasticsearch counts as reachable: the
+ * `/api/health` poll (the banner owns that), the `elasticsearch` field of the
+ * `/api/status` answer the channel console reads (useStatus), and any API
+ * answer that comes back with `code: 'elasticsearch_unavailable'`. The last
+ * one matters because a user who hits search while the cluster is down should
+ * see the banner at once, not after the next poll. Whether writes are refused
+ * comes from the poll alone: a cluster that refuses writes still answers every
+ * read.
  */
 
 export type ElasticsearchState = 'unknown' | 'ok' | 'down';
@@ -62,9 +64,9 @@ export function getWritesRefused(): boolean {
 }
 
 /**
- * The health probe's verdict on writes: true while the cluster answers but
+ * What the health check says about writes: true while the cluster answers but
  * refuses them, as it does on a nearly full disk. Search keeps working then,
- * so the reachability is left alone.
+ * so the reachable or down state is left as it is.
  */
 export function setWritesRefused(next: boolean): void {
   if (next === writesRefused) {
@@ -74,7 +76,11 @@ export function setWritesRefused(next: boolean): void {
   emit();
 }
 
-/** One subscription for both values: each reader compares its own snapshot */
+/**
+ * One subscription for both values. Each hook compares only its own value (its
+ * useSyncExternalStore snapshot), so a change to one value does not re-render
+ * the readers of the other.
+ */
 export function subscribeElasticsearchState(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -94,7 +100,7 @@ export function useElasticsearchState(): ElasticsearchState {
   return useSyncExternalStore(subscribeElasticsearchState, getElasticsearchState, getElasticsearchState);
 }
 
-/** Reactive read of the write refusal, on the same subscription */
+/** Reactive read of whether Elasticsearch refuses writes, on the same subscription */
 export function useWritesRefused(): boolean {
   return useSyncExternalStore(subscribeElasticsearchState, getWritesRefused, getWritesRefused);
 }

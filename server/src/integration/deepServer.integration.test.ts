@@ -129,9 +129,10 @@ describe('deep server integration (real app, fake external world)', () => {
     await env.agent.get('/api/status').expect(200);
   });
 
-  it('refuses an unmarked POST from a foreign origin and keeps the index searchable', async () => {
-    // A foreign page reaches a plain-HTTP LAN deploy with no Sec-Fetch-Site,
-    // and its form POST to recreateIndices emptied every index
+  it('refuses a POST without Sec-Fetch-Site from a foreign origin and keeps the index searchable', async () => {
+    // A browser sends no Sec-Fetch-Site header to a plain-HTTP address on the
+    // local network (LAN), so a foreign page's form POST to recreateIndices
+    // reached such a deployment and emptied every index
     await env.seedFolder('origin-guard', videoFiles('origin00001', 'Forged form target'));
     env.setFolders('origin-guard');
     await env.agent.post('/api/videos/refreshCache').expect(202);
@@ -143,8 +144,8 @@ describe('deep server integration (real app, fake external world)', () => {
       .set('Origin', 'http://evil.example')
       .type('form')
       .send('');
-    // A red run started a rebuild: let it finish, so the index lock is free
-    // for the next test
+    // When this test fails, the forged POST has started a rebuild: let it
+    // finish, so the index lock is free for the next test
     await waitForRecreateIdle();
 
     expect(forged.status).toBe(403);
@@ -201,7 +202,7 @@ describe('deep server integration (real app, fake external world)', () => {
     const read = await env.agent.get(`/api/videos/${baseName}/summary`).expect(200);
     expect(read.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
 
-    // A POST on a current cache bills nothing
+    // A POST while the stored summary is still current makes no paid call
     const again = await env.agent.post(`/api/videos/${baseName}/summary`).expect(200);
     expect(again.body).toEqual({ status: 'ready', summary: 'Fake summary.' });
     expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
@@ -253,15 +254,15 @@ describe('deep server integration (real app, fake external world)', () => {
     const callsBefore = env.mockOpenai.requests.length;
     await env.agent.post(url).expect(200);
 
-    // An update brings the same words with every cue moved by 40 ms and
-    // commits the file with its own time, later than the summary's
+    // An update brings the same words with every cue moved by 40 ms, and
+    // writes the file with a modification time later than the summary's
     const vtt = `${folderPath}/${stem}.en.vtt`;
     await writeFile(vtt, 'WEBVTT\n\n00:00.040 --> 00:01.040\nDeep test subtitle line.\n');
     const later = new Date(Date.now() + 60_000);
     await fs.utimes(vtt, later, later);
 
     expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
-    // A click on a summary that is still current bills nothing
+    // A click (the POST) on a summary that is still current makes no paid call
     expect((await env.agent.post(url).expect(200)).body).toEqual({ status: 'ready', summary: 'Fake summary.' });
     expect(env.mockOpenai.requests).toHaveLength(callsBefore + 1);
     // sha256 of 'Deep test subtitle line.', the text the prompt came from
@@ -280,8 +281,9 @@ describe('deep server integration (real app, fake external world)', () => {
     const callsBefore = env.mockOpenai.requests.length;
     await env.agent.post(url).expect(200);
 
-    // Other words in a file older than the summary: a copy put back with its
-    // times, which the file-time rule took for unchanged
+    // Other words in a file older than the summary, as when a copy is put back
+    // with its original times. The old rule, which compared file times, took
+    // such a subtitle for unchanged
     const vtt = `${folderPath}/${stem}.en.vtt`;
     await writeFile(vtt, 'WEBVTT\n\n00:00.000 --> 00:01.000\nA different subtitle line.\n');
     const earlier = new Date('2020-01-01T00:00:00Z');
@@ -319,14 +321,15 @@ describe('deep server integration (real app, fake external world)', () => {
     expect((await env.agent.get(url).expect(200)).body).toEqual({ status: 'none', canGenerate: true });
 
     expect(env.mockOpenai.requests).toHaveLength(callsBefore);
-    // No digest adopted and no time moved: a view only reads
+    // The view wrote no digest file and changed no file time: it only reads
     expect(existsSync(`${folderPath}/${stem}.summary.sha256`)).toBe(false);
     expect((await fs.stat(summaryFile)).mtimeMs).toBe(summaryTime.getTime());
   });
 
   it('refuses a summary POST a foreign page sends without Sec-Fetch-Site', async () => {
-    // The POST is the request that costs money, so on a plain-HTTP LAN address
-    // it stays behind the Origin rule: a foreign page's form names its own origin
+    // The POST is the request that costs money. On a plain-HTTP local network
+    // address the browser sends no Sec-Fetch-Site, so the server judges the
+    // POST by its Origin, and a foreign page's form sends its own origin
     const folderPath = await env.seedFolder('summary-forged', videoFiles('vid0000fg01', 'Podrobiony formularz'));
     env.setFolders('summary-forged');
     await env.agent.post('/api/videos/refreshCache').expect(202);
@@ -410,7 +413,8 @@ describe('deep server integration (real app, fake external world)', () => {
 
     const search = await env.agent.get('/api/videos/search?q=miniatury').expect(200);
     expect(search.body.totalCount).toBe(1);
-    // The shared contract the client parses pages with takes the item as it is
+    // The shared schema the client parses result pages with
+    // (SearchResponseSchema) accepts the item as it is
     const [found] = SearchResponseSchema.parse(search.body).videos;
     expect(found?.title).toBe('Bez miniatury');
     expect(found).not.toHaveProperty('thumbnailPath');
@@ -477,10 +481,11 @@ describe('deep server integration (real app, fake external world)', () => {
     });
   });
 
-  it('refuses a planted document that points the reads outside the configured folders', async () => {
-    // Elasticsearch takes writes from anyone who reaches it. Five documents
-    // planted beside a real video: an outside folder, the root as the folder,
-    // a stem that walks out, an array stem, and another file as the subtitle.
+  it('refuses an index document written straight into Elasticsearch that points reads outside the configured folders', async () => {
+    // Elasticsearch takes writes from anyone who reaches it, so an attacker can
+    // write documents straight into an index. Five such documents sit beside a
+    // real video: an outside folder, the root as the folder, a stem that walks
+    // out of the folder, an array as the stem, and another file as the subtitle.
     const lib = await env.seedFolder('planted-lib', {
       ...videoFiles('vidlegit001', 'Legit'),
       'notes.txt': 'PRIVATE_NOTE_CANARY',
@@ -749,8 +754,8 @@ describe('deep server integration (real app, fake external world)', () => {
     await waitForRefreshIdle();
 
     // Three documents, one batch: the caller reports the refusal instead of
-    // counting all three as indexed, and apart from the videos it could not
-    // read, of which there are none here
+    // counting all three as indexed, and it counts that refusal apart from the
+    // videos it could not read, of which there are none here
     const status = await env.agent.get('/api/videos/refreshCache/status').expect(200);
     expect(status.body).toMatchObject({ indexed: 2, skipped: 0, rejected: 1, folderErrors: 0 });
 
@@ -782,8 +787,8 @@ describe('deep server integration (real app, fake external world)', () => {
       expect(response.body.summary).toBe('Fake summary.');
       // The env is shared across tests: this test's own two calls are the last ones
       expect(env.mockOpenai.requests.slice(-2).map((request) => request.model)).toEqual(['gpt-4o', 'gpt-4o-mini']);
-      // The mock's 429 carries Retry-After: 1, and the real SDK hands it over as
-      // a Headers object: the wait has to come from that header
+      // The mock's 429 carries Retry-After: 1, and the real openai client package
+      // hands it over as a Headers object: the wait has to come from that header
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('(waited 1s)'));
     } finally {
       warn.mockRestore();
@@ -818,12 +823,14 @@ describe('deep server integration (real app, fake external world)', () => {
 
     const job = (await waitForJobStatus(folderPath, 'aaaaaaaaaaa', 'done')) as QueueJob;
     expect(job.progress).toBe(100);
-    // The media landed, so the job is not flagged: the verdict used to read
-    // the index from before the job, which never listed a new download
+    // The media file is on disk, so the job is not flagged as incomplete. The
+    // check that flags it used to read the folder index from before the job,
+    // which never listed a new download
     expect(job.incomplete).toBeUndefined();
 
     // The fake yt-dlp wrote the video, sidecars and the archive entry
-    // The name ends in the id, and the fake's title already holds it
+    // The file name ends in the video id, and the title the fake yt-dlp gives
+    // a video ("Fake video <id>") already contains that id
     expect(existsSync(`${folderPath}/20260101_Fake video aaaaaaaaaaa_aaaaaaaaaaa.mp4`)).toBe(true);
     expect(existsSync(`${folderPath}/20260101_Fake video aaaaaaaaaaa_aaaaaaaaaaa.info.json`)).toBe(true);
     expect(existsSync(`${folderPath}/archive.txt`)).toBe(true);
@@ -833,7 +840,10 @@ describe('deep server integration (real app, fake external world)', () => {
   });
 
   describe('a download that finishes while its folder is being reindexed', () => {
-    /** Search hits for one term; polled, since the deferred write lands after the reindex reports idle */
+    /**
+     * Search hits for one term. Callers poll it: the download's held-back
+     * index write arrives after the reindex reports idle
+     */
     const titlesFor = async (term: string) => {
       const response = await env.agent.get(`/api/videos/search?q=${encodeURIComponent(term)}`).expect(200);
       return (response.body as { videos: Array<{ title: string }> }).videos.map((video) => video.title);
@@ -900,9 +910,10 @@ describe('deep server integration (real app, fake external world)', () => {
 
   it('keeps the files of two same-day videos whose titles share a name apart', async () => {
     // Under --restrict-filenames, titles that differ only in letters outside
-    // ASCII or in punctuation sanitize to one name. Before the id joined it,
-    // the second download rewrote the first one's info.json. The fake names
-    // files from the title as it is, so both videos get one title here.
+    // ASCII or in punctuation sanitize to one name. Before new download names
+    // ended in the video id, the second download rewrote the first one's
+    // info.json. The fake yt-dlp names files from the title as it is, so both
+    // videos get the same title here.
     const folderPath = await env.seedFolder('channel-same-title', {
       [YTDLP_TITLES_NAME]: JSON.stringify({ samettl0001: 'Odcinek', samettl0002: 'Odcinek' }),
     });
@@ -1098,8 +1109,9 @@ describe('deep server integration (real app, fake external world)', () => {
     expect(listedJob.id).toBe(job.id);
     expect(listedJob).not.toHaveProperty('log');
     expect(listedJob).not.toHaveProperty('logLineCount');
-    // Per job: the queue this file shares holds the jobs of the tests before
-    // it, so the size of the whole list says more about the order than the log
+    // Measured per job: the queue this file shares still holds the jobs of
+    // earlier tests, so the size of the whole list depends more on the test
+    // order than on the log
     expect(JSON.stringify(listedJob).length).toBeLessThan(1024);
 
     // The log is reachable, one job at a time
@@ -1160,8 +1172,8 @@ describe('deep server integration (real app, fake external world)', () => {
   it('reports a cluster that answers but refuses writes', async () => {
     // The flood-stage disk watermark puts index.blocks.read_only_allow_delete
     // on every index of a full node. A ping still answers and search still
-    // works, so the probe read that cluster as healthy while every download
-    // missed search.
+    // works, so the health check read that cluster as healthy while no new
+    // download reached search.
     const folderPath = await env.seedFolder('writes-refused', videoFiles('readonly001', 'Film tylko do odczytu'));
     env.setFolders('writes-refused');
     await env.agent.post('/api/videos/refreshCache').expect(202);
@@ -1183,11 +1195,12 @@ describe('deep server integration (real app, fake external world)', () => {
     } finally {
       env.fakeEs.unblockWrites(alias);
     }
-    // No probe after the block lifts, on purpose: a healthy answer is cached
-    // for 5 s, and the outage test, which the nightly may run next, needs the
-    // probe to see a cluster stop at once. A refusal is never served from the
-    // cache, so the next probe runs whatever comes next; http.test.ts pins that
-    // it then answers without the refusal.
+    // No health check after the block lifts, on purpose: a healthy answer is
+    // cached for 5 s, and the outage test, which the shuffled nightly workflow
+    // may run next, needs the check to see a cluster stop at once. A refusal is
+    // never served from the cache, so the next health check asks the cluster
+    // again, whichever test sends it; http.test.ts checks that it then answers
+    // without the refusal.
   }, 30_000);
 
   it('reports an unreachable Elasticsearch and recovers when it comes back', async () => {

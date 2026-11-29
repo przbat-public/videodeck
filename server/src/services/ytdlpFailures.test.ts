@@ -43,7 +43,8 @@ describe('detectPermanentFailure', () => {
 
   it('reads the typographic apostrophe YouTube writes into its reasons', () => {
     // yt-dlp passes YouTube's reason through as sent, with U+2019 in "you’re"
-    // and "isn’t" (seen in live logs of 2026.08.19 and of a 2026.11 nightly)
+    // and "isn’t" (seen in live logs of yt-dlp 2026.08.19 and of a 2026.11
+    // nightly build of yt-dlp)
     expect(
       detectPermanentFailure([
         'ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.',

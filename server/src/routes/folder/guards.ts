@@ -13,8 +13,10 @@ import { readString } from '../http';
  * callers keep the same 400/403 bodies and the same order: authorization
  * before a request body is parsed. The comparison itself is
  * findConfiguredFolder (utils/videoPathUtils.ts), shared with the file route
- * and the single-video lookup, and that function is what CodeQL reads as the
- * sanitizer for the file sinks further down the request path.
+ * and the single-video lookup. CodeQL, the code scanner that runs on every
+ * pull request (.github/workflows/codeql.yml), accepts that function as the
+ * check that makes a request's folder path safe for the file reads and
+ * writes further down the request path.
  */
 
 /**

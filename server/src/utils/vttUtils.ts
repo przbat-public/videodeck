@@ -54,9 +54,10 @@ const OWN_SUBTITLE_RE = /^(?:([^.]+)\.)?vtt$/;
 /**
  * Whether a file name is a subtitle of this stem in the shape findSubtitleFiles
  * hands the index: `<stem>.vtt` or `<stem>.<lang>.vtt`, in one path segment.
- * Without the folder listing it cannot tell a sibling video's plain subtitle
- * from a language track, so it accepts both; it refuses every other file,
- * in the folder or outside it.
+ * Without the folder listing it cannot tell the plain subtitle of a sibling
+ * video (another video whose stem is this stem plus a dot and more) from a
+ * language track, so it accepts both; it refuses every other file, in the
+ * folder or outside it.
  */
 export function isOwnSubtitleName(stem: string, fileName: string): boolean {
   return (
@@ -68,17 +69,20 @@ export function isOwnSubtitleName(stem: string, fileName: string): boolean {
 const LANGUAGE_CODE_RE = /^[a-z]{2,3}(?:-[A-Za-z0-9]+)*$/;
 
 /**
- * The subtitle files of the video with this stem among a folder's file names,
- * in listing order: `<stem>.vtt` and `<stem>.<lang>.vtt`, one rule for the
- * search index, the details route and the folder console. No yt-dlp language
- * code holds a dot, while an older `<upload_date>_<title>` name keeps a
- * title's, so "Part 1.5" is the video `<stem>.5` beside "Part 1" and its
- * captions (`<stem>.5.en.vtt`) start with the other stem. A name whose
- * language part makes a video of its own in the listing (`<stem>.5.vtt` beside
- * `<stem>.5.info.json` or `<stem>.5.mp4`) is that video's plain subtitle,
- * unless the part reads as a language code: beside a twin titled "Talk.en",
- * `<stem>.en.vtt` is the stem's own English track, since yt-dlp never writes
- * a plain one.
+ * The subtitle files of the video with this stem among a folder's file
+ * names, in listing order: `<stem>.vtt` and `<stem>.<lang>.vtt`. One rule
+ * serves the search index, the details route and the channel console (the
+ * client's /download page).
+ *
+ * No yt-dlp language code contains a dot, but an older
+ * `<upload_date>_<title>` name keeps the dot of its title. So "Part 1.5" is
+ * the video `<stem>.5` next to "Part 1", and its captions (`<stem>.5.en.vtt`)
+ * also start with the shorter stem. A name whose language part forms a video
+ * of its own in the listing (`<stem>.5.vtt` next to `<stem>.5.info.json` or
+ * `<stem>.5.mp4`) is that other video's plain subtitle, unless the part reads
+ * as a language code. Next to a video titled "Talk.en", `<stem>.en.vtt` is
+ * still this stem's own English track: it cannot be the plain subtitle of
+ * "Talk.en", because yt-dlp never writes a subtitle without a language.
  */
 export function findSubtitleFiles(stem: string, files: Iterable<string>): string[] {
   const prefix = `${stem}.`;

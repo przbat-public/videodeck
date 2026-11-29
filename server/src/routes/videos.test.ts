@@ -926,7 +926,7 @@ describe('videos router', () => {
       expect(mockedGenerateSummary).not.toHaveBeenCalled();
     });
 
-    it('answers none, never 503, with canGenerate from the provider configuration', async () => {
+    it('answers status none, never a 503, with canGenerate from the provider configuration', async () => {
       mockedGetVideoByBaseName.mockResolvedValue(SUMMARY_VIDEO);
       mockedReadCachedSummary.mockResolvedValue(null);
       mockedCanGenerateSummary.mockReturnValue(true);
@@ -1046,9 +1046,10 @@ describe('videos router', () => {
     });
 
     it('answers a provider it cannot reach with a 500 of its own, never the Elasticsearch outage', async () => {
-      // The SDK wraps the socket error in a cause chain, the shape the error
-      // handler reads as an unreachable cluster: that answered 503 with the
-      // outage code and refused every index read for the next few seconds
+      // The openai client package wraps the socket error in a cause chain, the
+      // shape the error handler reads as an unreachable Elasticsearch cluster:
+      // that answered 503 with the outage code and refused every index read for
+      // the next few seconds
       mockedGetVideoByBaseName.mockResolvedValue(SUMMARY_VIDEO);
       const socket = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59321'), { code: 'ECONNREFUSED' });
       mockedGenerateSummary.mockRejectedValue(

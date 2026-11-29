@@ -22,19 +22,23 @@ import { invalidateSummaryCache } from './summaries';
  * https YouTube channel is an SSRF and argument-injection primitive.
  */
 
-/** What one channel listing produced, shared by every request that joined it */
+/** What one channel listing produced: every request that arrived while it ran gets the same result */
 type ChannelListing = { ok: true; listPath: string; videoCount: number } | { ok: false; error: unknown };
 
 /**
- * One listing per folder at a time. A second tab, a reload while the fetch
- * runs or a script used to start another yt-dlp for the same channel,
- * outside every queue limit. A request that arrives meanwhile now waits for
- * the listing already running and answers with its result; the entry goes
- * once it settles, so the next click lists again.
+ * One channel listing per folder at a time. Without this, a second tab, a
+ * reload while the fetch runs or a script would each start another yt-dlp for
+ * the same channel, outside every queue limit. A request that arrives while a
+ * listing runs waits for that listing and answers with its result. The
+ * folder's entry is removed once the listing finishes, so the next click
+ * starts a new one.
  */
 const channelListings = createSingleFlight<string, ChannelListing>();
 
-/** yt-dlp's NDJSON, one entry per line; a line that does not parse fails the listing */
+/**
+ * yt-dlp's output in newline-delimited JSON (NDJSON), one entry per line; a
+ * line that does not parse fails the listing
+ */
 function parsePlaylistLines(stdout: string): unknown[] {
   return stdout
     .split('\n')
@@ -55,7 +59,8 @@ function parsePlaylistLines(stdout: string): unknown[] {
 /**
  * Fetch the channel's video list with `yt-dlp --flat-playlist -j` and store
  * it as a JSON array in list.json. A yt-dlp failure is logged here once and
- * answered as a result, so every request that joined gets the same 500.
+ * returned as a failed result, so every request waiting on this listing
+ * answers with the same 500.
  */
 async function listChannel(folderPath: string, channelUrl: string): Promise<ChannelListing> {
   await fs.mkdir(folderPath, { recursive: true });
@@ -73,17 +78,19 @@ async function listChannel(folderPath: string, channelUrl: string): Promise<Chan
   // it) an order of magnitude smaller, and the diff of two fetches readable.
   const catalog = trimPlaylistEntries(parsePlaylistLines(stdout));
   await writeJsonAtomic(folderPath, 'list.json', catalog.map(toCatalogEntry));
-  // The file the console reads its row state and its counts from just changed,
-  // and both answers are cached for seconds: without this the row it fetched
-  // for keeps reporting "no list" and "0 videos" until the window lapses.
+  // The file the channel console (the client's /download page) reads its row
+  // state and its counts from just changed, and both answers are cached for
+  // seconds: without this the row it fetched for keeps reporting "no list"
+  // and "0 videos" until the window lapses.
   invalidateStatusCache();
   invalidateSummaryCache();
   return { ok: true, listPath: path.join(folderPath, 'list.json'), videoCount: catalog.length };
 }
 
 /**
- * The handler: the config read and the URL check run for every request, then
- * the request joins its folder's listing.
+ * The route handler: the config read and the URL check run for every
+ * request, then the request starts its folder's channel listing, or waits
+ * for the one already running.
  */
 export const downloadPlaylist: RouteHandler<NoParams, DownloadPlaylistResponse> = async (req, res) => {
   const folderPath = requireAllowedFolder(readBody(req).folderPath, res);
@@ -114,8 +121,9 @@ export const downloadPlaylist: RouteHandler<NoParams, DownloadPlaylistResponse> 
   }
   // Defense in depth: the save path validates too, but a hand-edited
   // config.json bypasses it. The URL must be an https YouTube channel
-  // before yt-dlp ever sees it, since anything else is an SSRF and
-  // argument-injection primitive, and yt-dlp gets the rebuilt string only.
+  // before yt-dlp ever sees it, since anything else could be used for
+  // Server-Side Request Forgery (SSRF) or to inject yt-dlp arguments. yt-dlp
+  // only ever gets the URL that toChannelUrl rebuilt from the parsed parts.
   const rebuiltUrl = toChannelUrl(configuredUrl);
   if (rebuiltUrl === null) {
     res.status(400).json({

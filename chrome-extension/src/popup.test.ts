@@ -7,8 +7,8 @@ import type { ActiveDownloadSummary, PopupConfig, RuntimeMessage } from './lib/m
 
 /**
  * Popup tests. The real main() runs in jsdom against the markup of the
- * popup.html the extension ships, so every id byId() looks up is pinned by
- * that page. chrome.* is stubbed at the boundary: storage answers the saved
+ * popup.html the extension ships, so every id byId() looks up has to exist in
+ * that page. The chrome.* extension API is stubbed: storage answers the saved
  * settings, the content script answers the tab's video and the background
  * worker records what it is sent. getMessage echoes its key, so the
  * assertions read message keys instead of a catalog.

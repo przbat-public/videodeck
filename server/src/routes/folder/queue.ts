@@ -114,10 +114,11 @@ function resolveVideoId(video: QueueVideoInput): { videoId: string } | { reason:
 }
 
 /**
- * The downloaded entry an update or a repair runs on, or why it cannot run:
- * the video is not on disk, or its stem holds a `$`, which yt-dlp would read
- * as an environment variable in its output template (buildYtDlpArgs refuses
- * it at spawn, so a job would only fail).
+ * The downloaded entry that an update or a repair job works on, or the reason
+ * it cannot run: the video is not on disk, or its stem (the file name its
+ * files share, without the extension) holds a `$`. yt-dlp would read a `$`
+ * in its output template as an environment variable, and buildYtDlpArgs
+ * refuses such a stem when it starts yt-dlp, so the job would only fail.
  */
 export function refreshableEntry(
   entry: FolderIndexEntry | undefined,

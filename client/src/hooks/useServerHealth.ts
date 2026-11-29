@@ -16,8 +16,9 @@ export interface UseServerHealthResult {
   /** Whether Elasticsearch answers; `unknown` while nothing has been checked */
   elasticsearch: ElasticsearchState;
   /**
-   * True while the last probe said Elasticsearch answers but refuses writes,
-   * as it does on a nearly full disk: search works, new videos miss it
+   * True while the last health check said Elasticsearch answers but refuses
+   * writes, as it does on a nearly full disk. Search still works, but new
+   * videos are not added to the search index.
    */
   writesRefused: boolean;
   /** Ask right now (the banner's retry) */
@@ -27,8 +28,9 @@ export interface UseServerHealthResult {
 /**
  * Keeps the Elasticsearch state fresh: one `/health` poll, plus a check when
  * the window regains focus (the user comes back to the tab and wants to know if
- * it recovered). The answer, the write refusal included, lands in the small
- * store so a failed request and the menu read the same value.
+ * it recovered). The answer, including whether Elasticsearch refuses writes,
+ * lands in the small store in `utils/elasticsearchStatus.ts`, so a failed
+ * request and the menu read the same value.
  */
 export function useServerHealth(pollIntervalMs = DEFAULT_POLL_MS): UseServerHealthResult {
   const elasticsearch = useElasticsearchState();

@@ -110,16 +110,18 @@ describe('ElasticsearchBanner', () => {
 
       const region = screen.getByRole('status');
       await waitFor(() => expect(region).toHaveTextContent(readOnlyMessage()));
-      // The write after a download gives up after about 10.5 minutes of
-      // retries, so the strip names the way back in the menu's own words: the
-      // reindex, and the switch that would skip the folders already indexed
+      // The index write after a download gives up after about 10.5 minutes of
+      // retries, so the strip tells how to get those videos into search, in
+      // the menu's own labels: the "Refresh index" item (reindex.start) and
+      // the "missing only" checkbox that would skip the folders already
+      // indexed (reindex.onlyMissing)
       expect(region).toHaveTextContent(i18n.t('reindex.start'));
       expect(region).toHaveTextContent(i18n.t('reindex.onlyMissing'));
       // The same strip as the outage, with the same retry
       expect((await findRetry()).closest('.health-banner')).toHaveTextContent(readOnlyMessage());
     });
 
-    it('takes the strip down when the retry finds the writes taken again', async () => {
+    it('takes the strip down when the retry finds the cluster accepting writes again', async () => {
       fetchMock.mockResolvedValue(readOnly());
       const user = userEvent.setup();
       render(<ElasticsearchBanner />);

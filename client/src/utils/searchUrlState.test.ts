@@ -106,7 +106,9 @@ describe('toSearchParams', () => {
   });
 
   it("measures the sort against the phrase's own default", () => {
-    // Newest first is a choice next to a phrase, and relevance one without it
+    // With a phrase the default is relevance, so the URL has to name newest
+    // first; without a phrase the default is newest first, so the URL has to
+    // name relevance
     expect(serialize(state({ query: 'robot', sort: 'date-desc' }))).toBe('q=robot&sort=date-desc');
     expect(serialize(state({ sort: 'relevance' }))).toBe('sort=relevance');
     expect(serialize(state({ query: '   ', sort: 'date-desc' }))).toBe('');
@@ -147,7 +149,8 @@ describe('round trip', () => {
   });
 
   it.each(SORT_OPTIONS.map((option) => option.value))('survives the round trip for sort=%s', (sort: SortOption) => {
-    // With a phrase and without one, so neither default swallows a choice
+    // With a phrase and without one: each case has its own default sort, and a
+    // sort the URL leaves out as that default must still come back
     for (const query of ['q', '']) {
       const item: SearchState = state({ query, sort, category: 'c' });
       expect(parseSearchState(toSearchParams(item))).toEqual(item);
@@ -162,7 +165,7 @@ describe('round trip', () => {
 });
 
 describe('followDefaultSort', () => {
-  it("moves a sort that only stood for the old phrase's default to the new phrase's", () => {
+  it("swaps a sort that was only the old phrase's default for the new phrase's default", () => {
     // A phrase typed on the start page ranks by relevance...
     expect(followDefaultSort(state({}), state({ query: 'dron' }))).toEqual(state({ query: 'dron', sort: 'relevance' }));
     // ...and clearing it brings the newest videos back first
@@ -180,7 +183,7 @@ describe('followDefaultSort', () => {
     ).toEqual(state({ query: 'rower', sort: 'date-desc' }));
   });
 
-  it('leaves a change that keeps the phrase alone, surrounding whitespace aside', () => {
+  it('leaves the new state alone when the phrase stays the same, surrounding whitespace aside', () => {
     const previous = state({ query: 'dron', sort: 'relevance' });
 
     expect(followDefaultSort(previous, state({ query: 'dron', sort: 'date-desc' }))).toEqual(

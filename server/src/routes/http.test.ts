@@ -69,9 +69,10 @@ async function countedLivenessProbes(): Promise<number> {
 
 describe('createAuthMiddleware', () => {
   /**
-   * The guard in a bare app, the way createApp mounts it. Like that app, it
-   * sits behind a rate limit, which CodeQL asks of every app that authorizes;
-   * this one never counts close to its limit.
+   * The access check in front of /api (createAuthMiddleware) in a bare app,
+   * the way createApp mounts it. Like that app, it sits behind a rate limit,
+   * which CodeQL, GitHub's code scanner, asks for in front of every
+   * authorization check; this one never counts close to its limit.
    */
   function guardedApp(authorize: Authorizer): express.Express {
     const app = express();
@@ -143,7 +144,7 @@ describe('createAuthMiddleware', () => {
     const app = guardedApp(createAuthorizer(undefined, false, { extraOrigins: ['https://deck.example'] }));
 
     // Listed or not, a request the browser marks cross-site stays refused:
-    // the Origin is read only after that verdict
+    // the Origin is read only after that check
     expect(
       (await request(app).get('/test').set('Sec-Fetch-Site', 'cross-site').set('Origin', 'https://deck.example'))
         .status,
@@ -154,7 +155,8 @@ describe('createAuthMiddleware', () => {
   });
 
   // Browsers send no Sec-Fetch-Site to a plain-HTTP address that is not
-  // loopback, which is how a LAN deploy is reached, so there the Origin decides
+  // loopback, which is how a deployment on the local network (LAN) is reached,
+  // so there the Origin decides
   const UNMARKED_REFUSAL = {
     error: 'Forbidden',
     message:
@@ -197,7 +199,7 @@ describe('createAuthMiddleware', () => {
     });
   });
 
-  it('refuses an unmarked GET from a foreign origin too, since some reads still write', async () => {
+  it('refuses a GET without Sec-Fetch-Site from a foreign origin too, since some reads still write', async () => {
     const response = await request(buildApp('secret'))
       .get('/test')
       .set('Authorization', 'Bearer secret')
@@ -205,7 +207,7 @@ describe('createAuthMiddleware', () => {
     expect(response.status).toBe(403);
   });
 
-  it('refuses an unmarked extension whose id EXTENSION_ORIGINS does not list', async () => {
+  it('refuses a request without Sec-Fetch-Site from an extension whose id EXTENSION_ORIGINS does not list', async () => {
     const app = guardedApp(createAuthorizer('secret', false, { extensionOrigins: ['chrome-extension://otherid'] }));
     const response = await request(app)
       .post('/test')
@@ -220,7 +222,7 @@ describe('createAuthMiddleware', () => {
     });
   });
 
-  it('names CORS_ORIGINS alone when it refuses a loopback page', async () => {
+  it('names CORS_ORIGINS alone when it refuses a page on a loopback address', async () => {
     // A loopback Origin is a page on the browser's own machine, which no
     // ALLOWED_HOSTS entry lets in
     const app = guardedApp(createAuthorizer('secret', false, { allowedHosts: ['nas.local'] }));
@@ -234,16 +236,20 @@ describe('createAuthMiddleware', () => {
       expect(response.status, origin).toBe(403);
       expect(response.body, origin).toEqual({
         error: 'Forbidden',
-        message: 'Requests from a loopback page are not allowed. List its origin in CORS_ORIGINS.',
+        message:
+          'Requests from a page on localhost or another loopback address are not allowed. List its origin in CORS_ORIGINS.',
       });
     }
   });
 
-  it('refuses a rebinding name that arrives as X-Forwarded-Host', async () => {
-    // A proxy that rewrites Host to loopback hides the browser's host from the
-    // Host guard, and a DNS-rebinding page sends its own name as the Origin
-    // and, through the proxy, as X-Forwarded-Host. The forwarded name counts
-    // only when the Host guard would accept it.
+  it('refuses a DNS-rebinding host name that arrives as X-Forwarded-Host', async () => {
+    // In DNS rebinding, an attacker makes their own domain name resolve to this
+    // server, so their page can send requests here as if it came from the same
+    // origin. A proxy that rewrites Host to loopback hides the browser's host
+    // from the Host check (createHostGuard in app.ts), and the rebinding page
+    // sends its own name as the Origin and, through the proxy, as
+    // X-Forwarded-Host. The forwarded name counts only when the Host check
+    // would accept it.
     for (const allowedHosts of [[], ['nas.local']]) {
       const response = await request(guardedApp(createAuthorizer('secret', false, { allowedHosts })))
         .post('/test')
@@ -271,8 +277,8 @@ describe('createAuthMiddleware', () => {
     }
   });
 
-  it('reads a rooted name, trailing dot and all, as the name it roots', async () => {
-    // nginx drops the dot from $host but not from $http_host: the Host guard
+  it('reads a host name with a trailing dot (nas.local.) as the same name without the dot', async () => {
+    // nginx drops the dot from $host but not from $http_host: the Host check
     // sees nas.local, while X-Forwarded-Host and the Origin keep the dot
     const app = guardedApp(createAuthorizer('secret', false, { allowedHosts: ['nas.local'] }));
     const post = (host: string, forwarded: string, origin: string) =>
@@ -284,8 +290,8 @@ describe('createAuthMiddleware', () => {
         .set('Origin', origin);
 
     expect((await post('nas.local', 'nas.local.:3000', 'http://nas.local.:3000')).status).toBe(200);
-    // A rooted loopback name passes only as the forwarded address, since the
-    // ALLOWED_HOSTS rule leaves loopback out
+    // A loopback name with a trailing dot passes only as the forwarded
+    // address, since the ALLOWED_HOSTS rule leaves loopback out
     expect((await post('localhost', 'localhost.:8092', 'http://localhost.:8092')).status).toBe(200);
   });
 
@@ -300,7 +306,8 @@ describe('createAuthMiddleware', () => {
       .set('Origin', 'http://localhost:9999');
     expect(response.status).toBe(403);
 
-    // A rooted loopback name stays loopback, however the entry is written
+    // A loopback name with a trailing dot stays loopback, however the
+    // ALLOWED_HOSTS entry is written
     const rooted = guardedApp(createAuthorizer('secret', false, { allowedHosts: ['nas.local', 'localhost.'] }));
     const rootedResponse = await request(rooted)
       .post('/test')
@@ -310,7 +317,7 @@ describe('createAuthMiddleware', () => {
     expect(rootedResponse.status).toBe(403);
   });
 
-  it('accepts an unmarked POST whose Origin is the address the browser used', async () => {
+  it('accepts a POST without Sec-Fetch-Site whose Origin is the address the browser used', async () => {
     // Behind nginx the address comes as X-Forwarded-Host (its first value,
     // port included), without a proxy it is the Host itself. Loopback is the
     // case only this rule covers: the ALLOWED_HOSTS rule leaves it out.
@@ -336,7 +343,7 @@ describe('createAuthMiddleware', () => {
     );
   });
 
-  it('accepts an unmarked POST from an ALLOWED_HOSTS host on any port, IPv6 included', async () => {
+  it('accepts a POST without Sec-Fetch-Site from an ALLOWED_HOSTS host on any port, IPv6 included', async () => {
     const app = guardedApp(createAuthorizer('secret', false, { allowedHosts: ['nas.local', 'fd00::1'] }));
     const post = (host: string, origin: string) =>
       request(app).post('/test').set('Authorization', 'Bearer secret').set('Host', host).set('Origin', origin);
@@ -345,7 +352,7 @@ describe('createAuthMiddleware', () => {
     expect((await post('[fd00::1]', 'http://[fd00::1]:3000')).status).toBe(200);
   });
 
-  it('lets an unmarked request without an Origin on to the token check', async () => {
+  it('lets a request with neither Sec-Fetch-Site nor Origin on to the token check', async () => {
     // curl and the server itself send no Origin at all
     expect((await request(buildApp('secret')).post('/test').set('Authorization', 'Bearer secret')).status).toBe(200);
     const curl = await request(buildApp('secret')).post('/test');
@@ -353,8 +360,9 @@ describe('createAuthMiddleware', () => {
     expect(curl.body).toEqual({ error: 'Unauthorized', message: 'Missing or invalid API token' });
   });
 
-  it('accepts an unmarked POST from a trusted origin', async () => {
-    // The extension worker posts from its own origin to a LAN server
+  it('accepts a POST without Sec-Fetch-Site from a trusted origin', async () => {
+    // The extension worker posts from its own origin to a server on the local
+    // network
     const app = guardedApp(createAuthorizer('secret', false, { extraOrigins: ['http://media.lan:8080'] }));
     for (const origin of [
       'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
@@ -443,7 +451,8 @@ describe('createApp auth wiring', () => {
     try {
       const queue = fakeQueue();
       const app = createApp({ apiToken: 'lan-token', downloadQueue: queue });
-      // A form a foreign page submits: no preflight, no marker on plain HTTP
+      // A form a foreign page submits: no preflight request, and no
+      // Sec-Fetch-Site header on plain HTTP
       const pause = (origin: string) =>
         request(app)
           .post('/api/folder/queue/pause?paused=1')
@@ -524,9 +533,10 @@ describe('createApp auth wiring', () => {
     expect(health.body).toEqual({ status: 'ok', elasticsearch: 'ok', revision: expect.any(Number) });
   });
 
-  it('probes again while writes are refused, so their return shows at once', async () => {
+  it('never caches a write refusal, so the next health check shows writes accepted again', async () => {
     // Like an outage, a refusal is not cached: the banner's retry would
-    // otherwise show it for the whole TTL after the disk was freed
+    // otherwise keep showing it, after the disk was freed, for the 5 s the
+    // health answer stays cached (HEALTH_CACHE_TTL_MS)
     mockedCheckWrites.mockResolvedValueOnce('refused').mockResolvedValueOnce('accepted');
     const app = createApp();
 
@@ -803,7 +813,7 @@ describe('file responses', () => {
   });
 
   it.each(['e.info.json', 'e.description', 'e.en.srt'])(
-    'serves %s, which an update rewrites in place, under the no-store of the API',
+    'serves %s, which an update rewrites in place, with Cache-Control: no-store like the API',
     async (name) => {
       const folder = useTempLibrary(name);
 
@@ -864,8 +874,8 @@ describe('rate limiting', () => {
       expect((await request(app).get('/api/videos/file/a.webp').query({ folder })).status).toBe(200);
     }
 
-    // The budget is still whole, and the same query on another path buys
-    // nothing: only the file route is exempt
+    // The rate limit budget is still whole, and the same query on another
+    // path gets no exemption: only the file route skips the count
     for (let i = 0; i < 3; i += 1) {
       expect((await request(app).get('/api/videos/refreshCache/status').query({ folder })).status).toBe(200);
     }
@@ -879,8 +889,8 @@ describe('rate limiting', () => {
     const folder = useTempLibrary('a.webp');
     const app = createApp({ apiToken: 'media-token' });
 
-    // Five reads on a budget of three: the auth lets each one through, so
-    // none of them counts
+    // Five reads on a budget of three: the access check lets each one
+    // through, so none of them counts
     for (let i = 0; i < 5; i += 1) {
       const response = await request(app)
         .get('/api/videos/file/a.webp')
@@ -893,7 +903,7 @@ describe('rate limiting', () => {
   it.each<[string, () => express.Express, Record<string, string>, number]>([
     ['a wrong token', () => createApp({ apiToken: 'media-token' }), { Authorization: 'Bearer guess' }, 401],
     ['a cross-site page', () => createApp(), { 'Sec-Fetch-Site': 'cross-site' }, 403],
-    ['a foreign origin without the marker', () => createApp(), { Origin: 'http://evil.example' }, 403],
+    ['a foreign origin without Sec-Fetch-Site', () => createApp(), { Origin: 'http://evil.example' }, 403],
     [
       'an untrusted origin on this host',
       () => createApp(),
@@ -909,15 +919,15 @@ describe('rate limiting', () => {
       {},
       401,
     ],
-  ])('still counts a media read that auth refuses: %s', async (_case, makeApp, headers, refusal) => {
+  ])('still counts a media read that the access check refuses: %s', async (_case, makeApp, headers, refusal) => {
     process.env.RATE_LIMIT_MAX = '3';
     process.env.RATE_LIMIT_WINDOW_MS = '60000';
     const folder = useTempLibrary('a.webp');
     const app = makeApp();
     const read = () => request(app).get('/api/videos/file/a.webp').query({ folder }).set(headers);
 
-    // A refused read is a guess, at the token or at an origin the guard
-    // trusts, and the budget is what bounds the guesses
+    // A refused read is a guess, at the token or at an origin the access
+    // check trusts, and the rate limit budget is what bounds the guesses
     for (let i = 0; i < 3; i += 1) {
       expect((await read()).status).toBe(refusal);
     }
@@ -992,7 +1002,8 @@ describe('rate limiting', () => {
 
 describe('request body parsing', () => {
   /**
-   * POST a gzip body, then bytes that arrive after the member already ended.
+   * POST a gzip body, then bytes that arrive after its gzip member (the
+   * compressed block) already ended.
    * The zero byte is the precondition: Node's gunzip takes it as padding that
    * ends the decoded stream, so body-parser's read succeeds and the request
    * moves on while the trailing bytes are still on their way. Without it the
@@ -1039,10 +1050,10 @@ describe('request body parsing', () => {
   }
 
   // body-parser 2.3.0 left the gunzip stream piped after a successful read,
-  // with no error listener on it. The auth middleware still answered 401, and
+  // with no error listener on it. The access check still answered 401, and
   // right after that the trailing bytes reached the decoder and its unhandled
-  // 'error' took the whole process down: express.json runs before auth, so
-  // no token was needed (GHSA-27r3-jxmh-p828).
+  // 'error' took the whole process down: express.json runs before the access
+  // check, so no token was needed (GitHub advisory GHSA-27r3-jxmh-p828).
   it('survives bytes that trail a gzip body', async () => {
     let escapedError: unknown;
     let reportEscape: (error: unknown) => void = () => undefined;
@@ -1065,8 +1076,8 @@ describe('request body parsing', () => {
       const decoder = createGunzip.mock.results[0]?.value as Gunzip;
       await decoderSettled(decoder, escaped);
 
-      // A decoder destroyed by its own error reads as closed too, so the
-      // verdict is the error it carries, not the closed flag
+      // A decoder destroyed by its own error reads as closed too, so the test
+      // checks the error it carries, not the closed flag
       expect(decoder.errored).toBeNull();
       expect(escapedError).toBeUndefined();
       expect((await request(server).get('/health/live')).status).toBe(200);

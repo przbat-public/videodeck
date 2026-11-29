@@ -78,16 +78,17 @@ export function isReindexRunning(): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Folder reindexes in flight, each settling once its new index version is
- * promoted or discarded. Until then the folder alias points at the version
- * the promotion deletes, so a document written through it would be lost.
+ * Folder reindexes that are running, each one resolved once its new index
+ * version is promoted (the folder alias moved to it) or discarded. Until
+ * then the folder alias points at the old version, which the promotion
+ * deletes, so a document written through the alias would be lost.
  */
 const reindexesInFlight = new Map<string, Promise<void>>();
 
-/** Incremental writes in flight per folder, which a reindex lets land before it lists the folder */
+/** Incremental writes that are running, per folder; a reindex waits for them before it lists the folder */
 const writesInFlight = new Map<string, Set<Promise<number>>>();
 
-/** The reindex of this folder in flight, settling once its version is swapped in or dropped */
+/** The running reindex of this folder, if any; it resolves once its new version is swapped in or dropped */
 export function folderReindexInFlight(folderPath: string): Promise<void> | undefined {
   return reindexesInFlight.get(folderPath);
 }
@@ -131,7 +132,7 @@ function extractUploadDate(baseName: string): string | undefined {
 /** Sidecar files of one base name; `undefined` when the file is missing */
 export interface FolderFiles {
   videoFile: string | undefined;
-  /** By the rule the folder console counts with (utils/thumbnails.ts) */
+  /** By the rule the channel console (the client's /download page) counts with (utils/thumbnails.ts) */
   thumbnailFile: string | undefined;
   /** The English subtitle (summaries and the primary player track) */
   subtitleFile: string | undefined;
@@ -159,15 +160,17 @@ export function findVideoFiles(baseName: string, visibleFiles: string[]): Folder
 }
 
 /**
- * A folder's file names by every stem they could belong to: each name goes
- * under each prefix that ends right before one of its dots, in listing order.
- * Every name that decides what findVideoFiles answers for a stem starts with
- * `${stem}.` (the media, the subtitle rule of utils/vttUtils.ts and the
- * thumbnail rule of utils/thumbnails.ts, the sibling videos those two look for
- * included), so the group of a stem holds all its candidates in the order the
- * listing had them, which is the order ties are broken in. Grouping by
- * path.parse(name).name would lose `.en.vtt` and `.mp4_4.webp`, and grouping
- * at the first dot would lose every stem with a dot in it.
+ * A folder's file names grouped by every stem they could belong to: each name
+ * goes under each prefix that ends right before one of its dots, in listing
+ * order. Every name that decides what findVideoFiles returns for a stem
+ * starts with `${stem}.`: the media file, the names the subtitle rule
+ * (utils/vttUtils.ts) and the thumbnail rule (utils/thumbnails.ts) look at,
+ * and the files of the sibling videos those two rules check for (videos whose
+ * stem is this stem plus a dot and more). So the group of a stem holds all
+ * its candidates in the order of the listing, which is the order ties are
+ * broken in. Grouping by path.parse(name).name would lose `.en.vtt` and
+ * `.mp4_4.webp`, and grouping at the first dot would lose every stem with a
+ * dot in it.
  */
 export function groupFilesByStemPrefix(files: Iterable<string>): Map<string, string[]> {
   const groups = new Map<string, string[]>();
@@ -221,10 +224,11 @@ async function readTranscriptText(
 }
 
 /**
- * The info.json to index a video from. A file past MAX_INFO_JSON_BYTES
- * cannot be read as one string, so only its head is: the id and the title
- * yt-dlp writes first, which keep the video in search by its title, without
- * a description, counts or comments. Null when that head names no id.
+ * The info.json to index a video from. A file larger than MAX_INFO_JSON_BYTES
+ * cannot be read as one string, so only its head is read: the id and the
+ * title, which yt-dlp writes first. They keep the video searchable by its
+ * title, without a description, counts or comments. Null when that head
+ * names no id.
  */
 async function readInfoForIndex(realPath: string, baseName: string): Promise<VideoInfoJson | null> {
   const { size } = await fs.stat(realPath);
@@ -315,9 +319,10 @@ async function scanFolder(folderPath: string): Promise<void> {
     }),
   );
   try {
-    // On a folder with no alias yet, a write in flight creates and promotes a
-    // version of its own, and that promotion deletes every other version, the
-    // one this reindex writes included. With an alias the wait is harmless:
+    // On a folder with no alias yet, a running write creates and promotes an
+    // index version of its own, and that promotion deletes every other
+    // version, the one this reindex writes included. With an alias the wait
+    // is harmless:
     // a write only starts once its files are on disk, so the listing below
     // includes them anyway.
     await Promise.allSettled(writesInFlight.get(folderPath) ?? []);
@@ -333,11 +338,12 @@ async function scanFolder(folderPath: string): Promise<void> {
  * everything was written, so search keeps serving the previous version
  * meanwhile.
  *
- * A folder whose videos were all there and none of which could be read, a
- * drive failing its reads mid-run, keeps the version it has: promoting the
- * empty one deleted it, and the folder vanished from search. A folder with no
- * video files at all, empty or sidecars only, has nothing to read and still
- * publishes its empty version.
+ * A folder whose videos are all there but none of which could be read (a
+ * drive failing its reads mid-run, for example) keeps the version it has.
+ * Promoting the empty version used to delete the old one, and the folder
+ * vanished from search. A folder with no video files at all, empty or with
+ * sidecar files only, has nothing to read and still publishes its empty
+ * version.
  */
 async function buildFolderVersion(folderPath: string): Promise<void> {
   const visibleFiles = await listVisibleFiles(folderPath);
@@ -407,7 +413,7 @@ async function buildFolderVersion(folderPath: string): Promise<void> {
     await flush();
 
     if (candidates > 0 && built === 0) {
-      throw new Error(`none of its ${candidates} videos could be read, so the index it has stays`);
+      throw new Error(`none of its ${candidates} videos could be read, so its current index is kept`);
     }
     await promoteIndexVersion(folderPath, indexName);
   } catch (error) {
@@ -509,7 +515,8 @@ export async function refreshVideosCache(options: { onlyMissing?: boolean } = {}
  * must not fail them. Returns how many documents were written.
  *
  * While the folder is being reindexed the write waits for the new version:
- * through the alias now, it would land in the version the swap deletes.
+ * written through the alias now, it would go into the old version, which the
+ * swap deletes.
  */
 export async function indexVideosFromDisk(folderPath: string, baseNames: string[]): Promise<number> {
   if (baseNames.length === 0) {
@@ -557,7 +564,7 @@ async function writeVideosFromDisk(folderPath: string, baseNames: string[]): Pro
  * the request paths that note an outage, so elasticsearch_up stayed at 1 and
  * the next healthy probe kept the client whose connections the outage had
  * broken. That failure reads the same for every video of a batch, so it gets
- * one line instead of a stack; any other failure keeps its whole error.
+ * one line instead of a stack trace; any other failure keeps its whole error.
  */
 function logWriteFailure(folderPath: string, baseName: string, error: unknown): void {
   if (isElasticsearchUnavailable(error)) {

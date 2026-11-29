@@ -32,9 +32,10 @@ import type { AddressInfo } from 'node:net';
  *   The `numeric_type` the service's sort names is accepted and ignored: the
  *   fake has no per-index sort types for it to reconcile.
  * - a mapping read through an alias answers with the mapping the index was
- *   created with, `_meta` included, where the boot check finds the analysis
- *   version ("hands back the _meta an index was created with on a mapping
- *   read"). Analysis settings are kept but never applied.
+ *   created with, `_meta` included, where the startup check
+ *   (warnOnLegacyMappings) finds the analysis version ("hands back the _meta
+ *   an index was created with on a mapping read"). Analysis settings are kept
+ *   but never applied.
  * - a bulk item aimed at an index that does not exist answers 404 instead of
  *   auto-creating the index ("refuses a bulk item whose index does not
  *   exist"). The service always creates its index before writing, so the
@@ -42,8 +43,9 @@ import type { AddressInfo } from 'node:net';
  * - a terms aggregation buckets only the fields the stored mapping declares,
  *   subfields included, and answers an unmapped one with no buckets at all
  *   ("buckets a terms aggregation only on a field the index mapping
- *   declares"). That is what a cluster does with the `folderPath.keyword` the
- *   service used to ask for, which is why the mistake stayed quiet.
+ *   declares"). That is what a cluster does with the `folderPath.keyword`
+ *   field the service used to ask for, which is why that wrong field name
+ *   went unnoticed.
  * - a term query resolves its field through the same mapping. A keyword field
  *   or keyword subfield compares the raw value, and a name the mapping does
  *   not declare matches nothing ("matches nothing for a term on a subfield the
@@ -73,8 +75,10 @@ import type { AddressInfo } from 'node:net';
  *   allow_partial_search_results and search_type, answers 500 ("takes the
  *   _msearch header the service sends and refuses any other with a 500 that
  *   names it"). search_type is accepted and ignored: the fake's score counts
- *   matches with no IDF, so dfs_query_then_fetch has nothing to change, and
- *   only the real-ES suite shows what it does to a ranking.
+ *   matches with no inverse document frequency (IDF), so dfs_query_then_fetch
+ *   has nothing to change, and only the suite against a real cluster
+ *   (server/src/services/elasticsearch.integration.test.ts) shows what it does
+ *   to a ranking.
  * - `index.highlight.max_analyzed_offset`, one shard per index as in the
  *   service's indices, and `_shards` in every answer. A page hit whose
  *   highlighted field passes 1,000,000 characters fails its index's shard in
@@ -101,8 +105,8 @@ import type { AddressInfo } from 'node:net';
  * query shapes the service sends (match_all, multi_match over SEARCH_FIELDS,
  * bool must/filter/should, term on keyword fields, ids,
  * uploadDate/viewCount/likeCount sorts, highlight fragments with the service's
- * control chars). Everything else the real-ES CI integration suite covers
- * against an actual cluster.
+ * control chars). Everything else is covered by the CI integration suite,
+ * which runs against an actual Elasticsearch cluster.
  */
 
 interface DocumentEntry {
@@ -140,9 +144,9 @@ interface SearchBody {
  * asciifolding + the English possessive stemmer, so `ł` has to search as `l`;
  * Polish needs that one, and the rest of the table covers the usual European
  * letters. The fake does not run the possessive stemmer: splitting terms on
- * the apostrophe stands in for it, so only the real-cluster suite can tell a
- * possessive regression ("matches an English possessive through its base
- * word").
+ * the apostrophe stands in for it, so only the integration suite against a
+ * real cluster can catch a regression in possessives ("matches an English
+ * possessive through its base word").
  */
 const ASCII_FOLD_SPECIALS: Record<string, string> = {
   ß: 'ss',
@@ -170,7 +174,7 @@ const RESULT_WINDOW = 10_000;
 
 /**
  * The cluster's default `http.max_initial_line_length`, 4kb, which is a static
- * setting. Hardcoded for the reason RESULT_WINDOW is.
+ * setting. Hardcoded for the same reason as RESULT_WINDOW.
  */
 const MAX_INITIAL_LINE_LENGTH = 4096;
 
@@ -213,13 +217,14 @@ interface MsearchPair {
 }
 
 /**
- * The msearch header keys the fake models: the ones the service sends. Its
- * score has no IDF, so search_type, which only decides where a cluster takes
- * its term statistics from, changes nothing here and is read as a no-op.
+ * The msearch header keys the fake models: the ones the service sends. The
+ * fake's score has no inverse document frequency (IDF) part, so search_type,
+ * which only decides where a cluster takes its term statistics from, changes
+ * nothing here and is read as a no-op.
  */
 const MSEARCH_HEADER_KEYS = new Set(['index', 'ignore_unavailable', 'allow_partial_search_results', 'search_type']);
 
-/** An _msearch NDJSON body, read into its header and body pairs */
+/** An _msearch body in newline-delimited JSON (NDJSON), read into its header and body pairs */
 function msearchPairs(rawBody: string): MsearchPair[] {
   const lines = rawBody.split('\n').filter((line) => line.trim().length > 0);
   if (lines.length % 2 !== 0) {
@@ -654,7 +659,7 @@ export class FakeElasticsearch {
     this.writeBlocked.add(this.physicalName(name));
   }
 
-  /** Take the writes again, as clearing the setting does */
+  /** Accept writes into the index again, as clearing the setting does */
   unblockWrites(name: string): void {
     this.writeBlocked.delete(this.physicalName(name));
   }
@@ -774,8 +779,8 @@ export class FakeElasticsearch {
         ...(body === undefined ? {} : { body }),
       });
 
-      // Netty refuses the line before Elasticsearch routes anything, so no
-      // hold or fault applies to it either
+      // Netty, the HTTP layer inside Elasticsearch, refuses the line before
+      // Elasticsearch routes anything, so no hold or fault applies to it either
       if (Buffer.byteLength(`${req.method} ${req.url} HTTP/${req.httpVersion}`) > MAX_INITIAL_LINE_LENGTH) {
         this.json(res, 400, tooLongLineError());
         return;
@@ -871,11 +876,12 @@ export class FakeElasticsearch {
   }
 
   /**
-   * The cluster-level reads: health, which the fake's own tests hold, and the
-   * blocks section of the cluster state, which the health probe asks for.
+   * The cluster-level reads: health, which the fake's own tests use to try
+   * out request holds (holdRequestsMatching), and the blocks section of the
+   * cluster state, which the health probe asks for.
    * Anything else answers 500, a cluster state metric other than blocks or a
    * parameter on it included: another metric carries sections the fake does
-   * not keep, and a parameter such as local changes which node answers.
+   * not keep, and a parameter such as `local` changes which node answers.
    */
   private handleClusterRoutes(res: ServerResponse, url: URL): void {
     if (url.pathname === '/_cluster/health') {
@@ -1180,7 +1186,7 @@ export class FakeElasticsearch {
    */
   private msearch(res: ServerResponse, pairs: unknown): void {
     if (!Array.isArray(pairs)) {
-      throw new Error('an _msearch body has to be NDJSON');
+      throw new Error('an _msearch body has to be newline-delimited JSON (NDJSON)');
     }
     const responses = (pairs as MsearchPair[]).map(({ header, body }) => {
       const answer = this.runSearch(msearchTargets(header), body, header.allow_partial_search_results !== false);
@@ -1485,9 +1491,10 @@ export class FakeElasticsearch {
 
   /**
    * A document's score: for a multi_match, the field weights of the terms it
-   * holds, with no IDF; for a bool query, the sum over the must clauses and
-   * the should clauses it matches, the way a cluster adds them up, while a
-   * filter narrows and scores nothing. Every other clause scores 1. The page
+   * holds, with no inverse document frequency (IDF) factor; for a bool query,
+   * the sum over the must clauses and the should clauses it matches, the way
+   * a cluster adds them up, while a filter narrows and scores nothing. Every
+   * other clause scores 1. The page
    * search sends its phrase as a bool of two multi_match clauses, which the
    * fake used to score 1 throughout, so no field weight decided a page.
    */

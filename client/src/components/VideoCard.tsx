@@ -80,9 +80,11 @@ function VideoCardInner({ video, searchQuery, index }: VideoCardProps): JSX.Elem
             <img
               src={`/api/videos/file/${encodeURIComponent(video.thumbnailPath)}?folder=${encodeURIComponent(video.folderPath)}`}
               alt={video.title}
-              // The first visible cards are the LCP: keep them eager (the top
-              // one with high fetch priority), lazy-load everything below the
-              // fold, decode every thumbnail off the main thread.
+              // The first visible cards decide the Largest Contentful Paint
+              // (LCP), the time until the largest image or text block on the
+              // first screen is drawn: load them eagerly (the top one with high
+              // fetch priority), lazy-load everything below the fold, and
+              // decode every thumbnail off the main thread.
               loading={index !== undefined && index < 4 ? 'eager' : 'lazy'}
               decoding="async"
               fetchPriority={index === 0 ? 'high' : undefined}

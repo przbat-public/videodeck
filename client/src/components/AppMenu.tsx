@@ -69,12 +69,14 @@ export function AppMenu({ theme, onThemeChange }: AppMenuProps): JSX.Element {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const sections = useAppMenuSections();
-  // The item waiting for its confirmation, and the gear it returns focus to:
-  // the menu entry that opened the dialog is gone by the time it closes
+  // The item waiting for confirmation, and the gear button that gets focus
+  // back when the dialog closes. Focus cannot go back to the menu entry that
+  // opened the dialog: that entry is gone by the time the dialog closes.
   const [confirming, setConfirming] = useState<AppMenuItemSpec | null>(null);
   const [gear, setGear] = useState<HTMLButtonElement | null>(null);
-  // Set when the confirmation is asked for, before React renders the
-  // dialog, so the menu's own close handler already sees it
+  // Set the moment an item asks for confirmation, before React renders the
+  // dialog, so the menu's close handler (onCloseAutoFocus below) already
+  // sees it
   const confirmRequestedRef = useRef(false);
 
   const askToConfirm = (item: AppMenuItemSpec): void => {
@@ -94,8 +96,9 @@ export function AppMenu({ theme, onThemeChange }: AppMenuProps): JSX.Element {
         </MenuTrigger>
         <MenuContent
           onCloseAutoFocus={(event) => {
-            // The dialog takes the focus next. Radix moving it back to the gear
-            // after the dialog opened would put it behind the modal.
+            // The dialog takes focus next. If Radix, the menu library, moved
+            // focus back to the gear after the dialog opened, focus would end
+            // up behind the modal.
             if (confirmRequestedRef.current) {
               event.preventDefault();
             }

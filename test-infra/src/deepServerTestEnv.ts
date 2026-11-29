@@ -19,9 +19,10 @@ import { MockOpenai } from './mockOpenai';
  *
  * The app module is imported dynamically AFTER the environment is set, so
  * the module-level env reads (config.ts) see the test values. A suite that
- * imports a server module before this runs gets the cached copy, which still
- * holds what it read back then, so the boot compares those values with its
- * own and refuses on any difference.
+ * imports a server module before this runs gets the cached module, which
+ * still holds the values it read at that time. So createDeepServerTestEnv
+ * compares those values with the ones it set and refuses to start on any
+ * difference.
  */
 
 // test-infra/src → repo root. vite-node shims __dirname for the ESM transform,
@@ -103,8 +104,8 @@ export interface DeepServerTestEnv {
   folder(name: string): string;
   /**
    * Write the given files into a folder under videos/. A folder that is not
-   * there yet arrives with them in one rename, as a drive does; one that is
-   * there is written in place.
+   * there yet appears with its files in one rename, the way a newly mounted
+   * drive does; a folder that is there is written in place.
    */
   seedFolder(name: string, files: Record<string, string>): Promise<string>;
   /** Point VIDEOS_FOLDER_PATH at the named folders (config caches per raw value) */
@@ -182,8 +183,8 @@ export async function createDeepServerTestEnv(options: DeepServerTestEnvOptions 
   // A server module the test file imported first came back from the cache
   // with the values the process held then, and the app would reach a real
   // cluster, the real yt-dlp or a queue file outside the temp root. Nothing
-  // listens or watches yet, so a refusal only has the fakes and the root to
-  // release.
+  // listens or watches yet, so a refusal only has to stop the fake
+  // Elasticsearch and the mock OpenAI server and remove the temp root.
   const pinned = await findPinnedValues({
     ELASTICSEARCH_URL: esUrl,
     YTDLP_PATH: FAKE_YTDLP,
@@ -221,12 +222,13 @@ export async function createDeepServerTestEnv(options: DeepServerTestEnvOptions 
   const seedFolder = async (name: string, files: Record<string, string>): Promise<string> => {
     const folderPath = folder(name);
     // A folder that is not there yet arrives whole, the way a mounted drive or
-    // a folder moved in from elsewhere does: its files go into a staging
+    // a folder moved in from elsewhere does: its files go into a temp
     // directory under the root, outside videos/, and one rename moves it into
-    // place. The library watch on videos/ is a plain one, so the writes inside
-    // a new folder raise no event of their own. A folder made empty and filled
-    // afterwards could be read in between by the one reconcile its appearance
-    // starts, and would then wait for the minute backstop.
+    // place. The library watch on videos/ is not recursive, so the writes
+    // inside a new folder raise no event of their own. A folder made empty and
+    // filled afterwards could be read in between by the one reconcile (re-read
+    // of the library) that its appearance starts, and its files would then
+    // wait for the backstop reconcile that runs once a minute.
     const isNew = !existsSync(folderPath);
     const target = isNew ? await fs.mkdtemp(path.join(root, '.seed-')) : folderPath;
     for (const [fileName, content] of Object.entries(files)) {
@@ -304,8 +306,8 @@ export async function createDeepServerTestEnv(options: DeepServerTestEnvOptions 
 /**
  * The files of one downloaded video, with the contents the fake yt-dlp
  * writes, under a `<date>_<title>` stem: the way downloads were named before
- * the id joined the name. Seeding the older stems keeps proving that they
- * work next to new downloads, which end in `_<id>`.
+ * their names ended in the video id. Seeding the older stems keeps proving
+ * that they work next to new downloads, which end in `_<id>`.
  */
 export function videoFiles(
   videoId: string,

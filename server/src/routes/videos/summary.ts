@@ -14,13 +14,17 @@ import { findVideo } from './helpers';
 /**
  * GET and POST /api/videos/:identifier/summary, by base name or video id.
  *
- * The GET only reads: a link or an image on any page the browser opens can
- * send one without an Origin, so a page view must never start a paid call. It
- * answers the stored summary, or `none` with whether a POST could make one.
- * The POST, which a browser sends with its Origin for the guard in
- * routes/http.ts to judge, makes the summary. Caching, VTT cleaning and the
- * provider fallback live in the summary service; these handlers resolve the
+ * The GET only reads. A link or an image on any page the browser opens can
+ * send a GET without an Origin header, so a page view must never start a paid
+ * call to an AI provider. The GET answers the stored summary, or `none` with
+ * whether a POST could make one. The POST makes the summary; a browser sends
+ * it with an Origin header, which the access check in routes/http.ts judges.
+ * The summary service does the caching, cleans the WebVTT subtitle text
+ * (.vtt) and falls back from one model to the next; these handlers resolve the
  * video and turn the service's failures into responses.
+ *
+ * docs/API.md (POST /api/videos/:baseName/summary) draws the GET and the POST
+ * as a sequence diagram.
  */
 
 type SummaryTarget =
@@ -74,9 +78,10 @@ export const createSummary: RouteHandler<{ identifier: string }, VideoSummaryRea
       res.status(503).json({ error: 'Summaries are disabled — set OPENAI_API_KEY or DEEPSEEK_API_KEY on the server' });
       return;
     }
-    // Answered here, not by the error handler: a provider the server cannot
-    // reach throws a socket error in its cause chain, which that handler reads
-    // as Elasticsearch down, answering 503 and refusing index reads for a while
+    // Answered here, not by the central error handler. When the server cannot
+    // reach the AI provider, the error carries a socket error in its cause
+    // chain, which that handler reads as Elasticsearch being down: it would
+    // answer 503 and refuse index reads for a few seconds (FAIL_FAST_WINDOW_MS)
     logger.error(`Summary generation failed for ${req.params.identifier} [${String(res.locals.requestId)}]:`, error);
     res.status(500).json({ error: 'Summary generation failed' });
   }

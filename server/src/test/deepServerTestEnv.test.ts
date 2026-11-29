@@ -88,9 +88,10 @@ describe('seedFolder', () => {
     const folderPath = env.folder('seed-arrives-whole');
     // Where each write of the seed landed, and whether the folder already
     // stood under videos/ by then. The library watch on videos/ is a plain
-    // one: it hears the folder appear and the reconcile reads it once, so a
-    // folder made empty and filled afterwards can be read in between and left
-    // to the minute backstop.
+    // one, not recursive: it hears the folder appear, and the reconcile that
+    // follows reads the folder once. A folder made empty and filled afterwards
+    // could be read in between, and its files would then wait for the backstop
+    // reconcile that runs once a minute.
     const writes: Array<{ underVideos: boolean; folderThere: boolean }> = [];
     const realWriteFile = fs.writeFile;
     vi.spyOn(fs, 'writeFile').mockImplementation(async (file, data, options) => {

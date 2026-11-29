@@ -7,8 +7,10 @@ import { defaultSortFor } from '@videodeck/shared/search';
  * This module is the only place that knows how the two shapes map onto each
  * other; both directions are pure so they can be tested exhaustively.
  *
- * The default sort depends on the phrase (relevance with one, newest first
- * without, see defaultSortFor), and both directions measure against that.
+ * The default sort depends on the search phrase: relevance when there is one,
+ * newest first when there is none (see defaultSortFor). Both directions use
+ * that default: reading the URL replaces a missing or unknown `sort` with it,
+ * and writing the URL leaves `sort` out when it equals it.
  */
 
 export interface SearchState {
@@ -92,11 +94,14 @@ export function toSearchParams(state: SearchState): URLSearchParams {
 }
 
 /**
- * The state a committed change should land on. The form commits a new phrase
- * with the sort it showed, and a sort that only stood for the old phrase's
- * default would otherwise outlive it: a phrase typed on the start page kept
- * newest first, and a cleared phrase kept relevance. Such a sort follows the
- * phrase to its own default; a sort the user picked stays as it is.
+ * The state to write when the search bar commits a change, that is, hands it
+ * to the page. The bar commits a new phrase (after a typing pause, on Enter
+ * or with the clear button) together with the sort it was showing. When that
+ * sort is only the old phrase's default, keeping it would be wrong: a phrase
+ * typed on the start page would keep newest first, and clearing the phrase
+ * would keep relevance. Such a sort switches to the new phrase's default. A
+ * sort that differs from the old phrase's default is one the user picked, and
+ * it stays as it is.
  */
 export function followDefaultSort(previous: SearchState, next: SearchState): SearchState {
   const query = next.query.trim();

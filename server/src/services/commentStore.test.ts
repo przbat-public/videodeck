@@ -134,9 +134,10 @@ describe('loadCommentTree', () => {
     expect((await second)?.[0]?.id).toBe('new');
   });
 
-  it('answers no comments for an info.json past the string limit, without reading it', async () => {
-    // Past V8's longest string (536,870,888 code units on Node 24) readFile
-    // fails the way it does here, and every comments page answered 500
+  it('answers no comments for an info.json too large to read as one string, without reading it', async () => {
+    // Past the longest string V8 (Node's JavaScript engine) can hold,
+    // 536,870,888 code units on Node 24, readFile fails the way it does here,
+    // and every comments page answered 500
     await writeInfo([{ id: 'c1', text: 'root' }]);
     const realStat = fs.stat;
     vi.spyOn(fs, 'stat').mockImplementation(async (file) =>

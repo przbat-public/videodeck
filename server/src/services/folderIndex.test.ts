@@ -197,8 +197,8 @@ describe('folderIndex', () => {
 
     it('answers the comment and description flags without parsing the info.json', async () => {
       // Two booleans cost a parse of the whole file, comments and all, for
-      // every video of a rebuild: eight at once per folder, eight folders at
-      // once behind the console
+      // every video of a rebuild: eight files at once per folder, and eight
+      // folders at once when the channel console asks
       await writeVideo(dir, '20240101_Heavy', 'id-heavy', { infoPrefix: ytDlpInfo('id-heavy', 4000) });
       await writeVideo(dir, '20240102_Quiet', 'id-quiet', {
         infoPrefix: JSON.stringify({ id: 'id-quiet', title: 'Quiet', description: 'Only in the info.json' }),
@@ -223,8 +223,9 @@ describe('folderIndex', () => {
       expect(saved.version).toBe(2);
       expect(Object.keys(saved.entries)).toEqual(['id-first']);
 
-      // A line the rebuild cannot account for stays: only the reconcile
-      // endpoint, with its guard and its report, removes archive lines
+      // A line the rebuild cannot account for stays: only the archive reconcile
+      // endpoint, with its unmounted-drive check and its report, removes
+      // archive lines
       const archive = await fs.readFile(path.join(dir, ARCHIVE_FILE), 'utf-8');
       expect(archive).toBe('youtube stale-id\nyoutube id-first\n');
     });
@@ -264,10 +265,11 @@ describe('folderIndex', () => {
       expect(Object.keys(index.entries)).toEqual(['id-reordered']);
     });
 
-    it('counts the comments of an info.json past the string limit, which it cannot parse', async () => {
-      // Past V8's longest string the parse fails, and the entry said no
-      // comments: the console then offered a comment repair for the very
-      // file that holds them, and that repair keeps a file this size as it is
+    it('counts the comments of an info.json too large to read as one string, which it cannot parse', async () => {
+      // Past the longest string V8 (Node's JavaScript engine) can hold, the
+      // parse fails, and the entry said no comments: the channel console then
+      // offered a comment repair for the very file that holds them, and that
+      // repair keeps a file this size as it is
       await writeVideo(dir, '20240101_Huge', 'id-huge');
       const realStat = fs.stat;
       vi.spyOn(fs, 'stat').mockImplementation(async (file) => {
@@ -311,9 +313,10 @@ describe('folderIndex', () => {
 
       // A folder without an index gets rebuilt by whoever asks first, and more
       // than one rebuild can be asked for at once (the rebuild endpoint next
-      // to a reader). They run in turn in the folder's write chain, each
-      // writing the index through a temp file of its own, and archive.txt is
-      // appended rather than rewritten, so every id ends up in it once.
+      // to a reader). They run one after another in the folder's write chain
+      // (the per-folder queue of index writes), each writing the index through
+      // a temp file of its own, and archive.txt is appended rather than
+      // rewritten, so every id ends up in it once.
       const readers = await Promise.all(Array.from({ length: 5 }, () => rebuildIndex(dir)));
 
       for (const index of readers) {
@@ -349,7 +352,7 @@ describe('folderIndex', () => {
       await fs.utimes(path.join(dir, `${baseName}.info.json`), then, then);
     }
 
-    /** Holds the first open of an info.json, the head read of a scan, until release() */
+    /** Holds the first open of an info.json, where a scan reads the file's first bytes, until release() */
     function holdFirstInfoOpen(): { reached: Promise<void>; release: () => void; opens: () => number } {
       const realOpen = fs.open;
       let release: () => void = () => undefined;
@@ -388,7 +391,10 @@ describe('folderIndex', () => {
       return () => [...reads];
     }
 
-    /** One spy on fs.open; each hold() parks the first open of that video's info.json, a write's head read, until release() */
+    /**
+     * One spy on fs.open; each hold() parks the first open of that video's
+     * info.json, where an index write reads its first bytes, until release()
+     */
     function gateInfoOpens(): { hold: (baseName: string) => { reached: Promise<void>; release: () => void } } {
       const realOpen = fs.open;
       const holds = new Map<string, { signalReached: () => void; released: Promise<void> }>();
@@ -420,14 +426,15 @@ describe('folderIndex', () => {
 
     const storedIds = async (): Promise<string[]> => Object.keys((await loadIndex(dir)).entries).sort();
 
-    it('keeps the video a job refresh adds while a reader rebuild is still scanning', async () => {
+    it('keeps the video the refresh after a job adds while a rebuild that a reader started still scans', async () => {
       await writeAgedVideo('20240101_First', 'id-first', HOUR_MS);
       const held = holdFirstInfoOpen();
       const indexReads = recordIndexReads();
 
       // A reader finds no index and rebuilds it from a listing taken before
-      // the job's files landed; the job's refresh found no index either and
-      // rebuilt it too, and whichever saved last decided what the folder held
+      // the job's files were written; the index refresh after the job found
+      // no index either and rebuilt it too, and whichever saved last decided
+      // what the folder held
       const reader = loadIndex(dir);
       await held.reached;
       await writeVideo(dir, '20240102_Second', 'id-second');
@@ -440,7 +447,7 @@ describe('folderIndex', () => {
       expect(await storedIds()).toEqual(['id-first', 'id-second']);
     });
 
-    it('keeps both videos when a collection read and a job refresh index the folder at once', async () => {
+    it('keeps both videos when a collection read and the refresh after a job index the folder at once', async () => {
       await writeAgedVideo('20240101_First', 'id-first', HOUR_MS);
       await rebuildIndex(dir);
       // Moved in from another folder: an old mtime, and never indexed
@@ -502,7 +509,7 @@ describe('folderIndex', () => {
 
       // The console's folder list passes a library root as configured, a
       // trailing slash included, where a job gets the normalized path: both
-      // spellings have to share one chain
+      // spellings have to share one write chain
       const collectionRead = indexUntrackedVideos(`${dir}/`);
       await held.reached;
       await writeVideo(dir, '20240102_Second', 'id-second');
@@ -528,7 +535,7 @@ describe('folderIndex', () => {
       const [, read] = await Promise.all([rebuild, reader]);
 
       expect(Object.keys(read.entries).sort()).toEqual(['id-first', 'id-second']);
-      // One scan opens each of the two heads once
+      // One scan opens each of the two info.json files once
       expect(held.opens()).toBe(2);
     });
 

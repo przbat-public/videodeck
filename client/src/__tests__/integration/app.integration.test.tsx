@@ -15,7 +15,7 @@ import { forwardedRequests, startBackend, stopBackend } from './test-env';
 
 let env: DeepServerTestEnv;
 
-/** The summary POSTs the page has sent, counted where its requests leave for the backend */
+/** The summary POST requests the page has sent, counted at the fetch proxy that forwards them to the backend */
 const summaryPosts = () =>
   forwardedRequests().filter(({ method, path }) => method === 'POST' && path.endsWith('/summary'));
 
@@ -52,16 +52,17 @@ describe('client integration — real backend', () => {
 
     searchPage.unmount();
 
-    // The details come from the real endpoint (seeded info.json). A page view
-    // only reads the summary, and the button's POST runs the real pipeline
-    // against the mock OpenAI server.
+    // The details come from the real endpoint (seeded info.json). Opening the
+    // page only reads the stored summary, and the button's POST runs the real
+    // summary pipeline against the mock OpenAI server.
     const requestsBefore = env.mockOpenai.requests.length;
     const detail = await renderApp('/video/deepE2e0001');
     await screen.findByRole('heading', { name: 'Głęboka integracja' });
     expect(await screen.findByText('Deep test description.', undefined, { timeout: 10_000 })).toBeInTheDocument();
     const generate = await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }, { timeout: 10_000 });
-    // A POST the page sent on its own would have disabled the button and
-    // passed the proxy already, though the mock provider has not seen it yet
+    // Had the page sent a summary POST without a click, the button would be
+    // disabled by now and the fetch proxy would have counted the request,
+    // even before the mock provider receives it
     expect(generate).toBeEnabled();
     expect(summaryPosts()).toHaveLength(0);
     expect(env.mockOpenai.requests).toHaveLength(requestsBefore);

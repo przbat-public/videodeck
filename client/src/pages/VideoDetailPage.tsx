@@ -201,8 +201,9 @@ export default function VideoDetailPage(): JSX.Element {
                 The poster is the downloaded thumbnail, when there is one,
                 served by the same endpoint as the video file. `playsInline` is
                 what stops iOS from taking the video full screen on its own, and
-                preloading only the header keeps the self-hosted server from
-                streaming a video the viewer may never start. */}
+                preloading only the metadata (`preload="metadata"`) keeps the
+                self-hosted server from streaming a video the viewer may never
+                start. */}
             {/* biome-ignore lint/a11y/useMediaCaption: subtitle tracks are injected dynamically from the API */}
             <video
               ref={setPlayer}

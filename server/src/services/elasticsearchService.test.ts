@@ -96,7 +96,7 @@ const ALIAS_B = getIndexNameFromFolderPath(FOLDER_B);
 
 const notFound = () => Object.assign(new Error('index_not_found'), { meta: { statusCode: 404 } });
 
-/** The clause a typed phrase is searched with: its words as typed, and within the typo budget */
+/** The clause a typed phrase is searched with: its words as typed, and with fuzziness AUTO (a few typos allowed) */
 const phraseQuery = (query: string) => ({
   bool: {
     should: [
@@ -352,7 +352,7 @@ describe('elasticsearchService', () => {
         [`${ALIAS_A}_20250101000000000`]: { mappings: { ...(meta === undefined ? {} : { _meta: meta }), properties } },
       });
 
-    /** The properties of an index whose chain and types match the current mapping */
+    /** The properties of an index whose analyzer chain and field types match the current mapping */
     const currentProperties = { title: { type: 'text', analyzer: 'polish_folded' }, viewCount: { type: 'long' } };
 
     const silenceWarnings = () =>
@@ -378,7 +378,7 @@ describe('elasticsearchService', () => {
       expect(line).toContain('POST /api/videos/refreshCache without onlyMissing');
     });
 
-    it('reports an index built before the current analysis version, whatever its chain is named', async () => {
+    it('reports an index built before the current analysis version, whatever its analyzer chain is named', async () => {
       // The possessive filter and the transcript dedupe changed what an index
       // holds under the same analyzer name and field types: only the version
       // stamped in _meta tells such an index from a rebuilt one
@@ -618,7 +618,7 @@ describe('elasticsearchService', () => {
       writeBlockLogThrottle.reset();
     });
 
-    it('takes writes while the cluster lists no block, asking for the blocks alone', async () => {
+    it('accepts writes while the cluster lists no block, asking for the blocks alone', async () => {
       mockClient.cluster.state.mockResolvedValue({ cluster_name: 'docker-cluster', blocks: {} });
 
       await expect(checkElasticsearchWrites()).resolves.toBe('accepted');
@@ -642,7 +642,7 @@ describe('elasticsearchService', () => {
       await expect(checkElasticsearchWrites()).resolves.toBe('refused');
     });
 
-    it('takes writes past a block that stops none, and past one on an index outside the library', async () => {
+    it('accepts writes under a block that stops no document write, and under one on an index outside the library', async () => {
       mockClient.cluster.state.mockResolvedValue({
         blocks: {
           global: { '1': block('metadata_write') },
@@ -670,7 +670,7 @@ describe('elasticsearchService', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('leaves the answer unknown on any other failure, and warns once per window', async () => {
+    it('leaves the answer unknown on any other failure, and warns once per log throttle window', async () => {
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
       // An answer of a shape the check does not read claims nothing either
       mockClient.cluster.state.mockResolvedValueOnce({ blocks: { global: { '6': { levels: 'write' } } } });
@@ -1171,9 +1171,10 @@ describe('elasticsearchService', () => {
     ];
 
     it('throws when every item failed, even when two documents share an id', async () => {
-      // The guard compared the ids that failed with the batch size, so a batch
-      // whose refused documents shared an id read as partly written, and the
-      // reindex promoted a version that held none of them
+      // The check that throws when every item failed compared the ids that
+      // failed with the batch size, so a batch whose refused documents shared
+      // an id read as partly written, and the reindex promoted a version that
+      // held none of them
       mockClient.bulk.mockResolvedValue({
         errors: true,
         items: [refusedItem('dup00000001'), refusedItem('dup00000001')],
@@ -1262,8 +1263,9 @@ describe('elasticsearchService', () => {
       expect(request).not.toHaveProperty('ignore_unavailable');
       // The words as typed sit next to the fuzzy clause: a fuzzy clause alone
       // expands to nothing in a folder that holds no near word in a field, so
-      // the DFS round never read that field's statistics there, and a title
-      // match in a one-video folder lost to a comment match in a big one
+      // the distributed frequency search (DFS) round never read that field's
+      // statistics there, and a title match in a one-video folder lost to a
+      // comment match in a big one
       expect(request.query).toEqual(phraseQuery('robot arm'));
       expect(SEARCH_FIELDS).toContain('commentsText');
       // The file name is no search field: new stems are one token under the
@@ -1344,8 +1346,9 @@ describe('elasticsearchService', () => {
 
     it('reads a search no shard could serve yet as the outage it is', async () => {
       // Inside an _msearch a failed search is an item of a 200 answer rather
-      // than a thrown 503, and read as any other failure it would hide the
-      // outage banner and skip the fail-fast window
+      // than a thrown 503. Read as any other failure, it would hide the outage
+      // banner, and the server would not refuse reads at once for the next 5 s
+      // the way it does after finding the cluster unreachable
       mockClient.msearch.mockResolvedValue({
         took: 0,
         responses: [{ status: 503, error: { type: 'search_phase_execution_exception', reason: 'all shards failed' } }],

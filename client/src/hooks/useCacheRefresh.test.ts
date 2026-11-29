@@ -141,8 +141,9 @@ describe('formatReindexResult', () => {
   });
 
   it('counts every failed folder and names the documents Elasticsearch refused', () => {
-    // The status keeps 20 messages, so a count read from them stopped at 20,
-    // and a refused document used to be one more skipped file
+    // The reindex status keeps at most 20 error messages, so a count read from
+    // them stopped at 20, and a document Elasticsearch refused used to count as
+    // one more skipped file
     const errors = Array.from({ length: 20 }, (_unused, n) => `Error scanning folder /videos/${n}`);
 
     expect(formatReindexResult(finished({ skipped: 1, rejected: 3, errors, folderErrors: 25 }))).toBe(

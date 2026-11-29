@@ -8,26 +8,28 @@
  * `comments` array: memory stays at one chunk plus at most
  * DESCRIPTION_PROBE_BYTES, and the bytes after that element are never read.
  *
- * The answer is the one the rule it replaces gives (`Array.isArray(comments)
- * && comments.length > 0`, `typeof description === 'string' &&
- * description.trim().length > 0`) for valid JSON, with two departures on
- * purpose: the first of two equal keys decides, where a parse keeps the last
- * (yt-dlp's json.dump of a dict cannot write two), and a description literal
- * longer than DESCRIPTION_PROBE_BYTES counts as a description without being
- * decoded.
+ * For valid JSON the answer is the same as the rule this scan replaced
+ * (`Array.isArray(comments) && comments.length > 0`, `typeof description ===
+ * 'string' && description.trim().length > 0`), with two deliberate
+ * differences. When the same field appears twice, the first one decides,
+ * where a parse keeps the last (yt-dlp's json.dump of a dict cannot write
+ * two). And a description literal longer than DESCRIPTION_PROBE_BYTES counts
+ * as a description without being decoded.
  *
- * The pass follows strings, escapes and nesting, not every token, so it does
- * not validate the file. A malformed file reads as the valid file it
- * resembles once both facts are settled, since nothing after them is read (a
- * file cut off after its first comment counts as having comments), or when
- * its defect leaves strings and nesting intact: NaN and Infinity, which
- * Python's json writes for a float nan or inf, a stray comma, bytes after
- * the closing brace. A parse of such a file fails, so the rule gave it
- * neither flag. With the scan's flags the console offers no comment or
- * description repair for the video, while the reindex, which parses the
- * file, still skips it. Other defects get whatever the pass makes of the
- * bytes, and the one it rejects is a file that ends inside its top-level
- * object before both facts are known, as a parse of it fails.
+ * The scan follows strings, escapes and nesting, not every token, so it does
+ * not validate the file. A malformed file therefore reads as the valid file
+ * it resembles in two cases. One is when both facts are known before the
+ * defect, since nothing after them is read (a file cut off after its first
+ * comment counts as having comments). The other is when the defect leaves
+ * strings and nesting intact: NaN and Infinity (which Python's json writes
+ * for a float nan or inf), a stray comma, or bytes after the closing brace.
+ * A parse of such a file fails, so the old rule gave it neither flag. With
+ * the scan's flags, the channel console (the client's /download page) offers
+ * no comment or description repair for the video, while the reindex, which
+ * parses the file, still skips it. Other defects get whatever the scan makes
+ * of the bytes. The one defect the scan rejects is a file that ends inside
+ * its top-level object before both facts are known, just as a parse of it
+ * fails.
  */
 
 export interface InfoJsonFlags {
@@ -57,7 +59,10 @@ function isJsonWhitespace(byte: number): boolean {
   return byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
 }
 
-/** The raw bytes of a string literal, quotes left out, decoded the way JSON.parse does; null when they are no literal */
+/**
+ * The raw bytes of a string literal, quotes left out, decoded the way
+ * JSON.parse does; null when they do not form a valid literal
+ */
 function decodeLiteral(bytes: number[]): string | null {
   try {
     const value: unknown = JSON.parse(`"${Buffer.from(bytes).toString('utf-8')}"`);
@@ -114,9 +119,9 @@ class FlagScanner {
   }
 
   /**
-   * Run through a string nobody keeps, the formats' URLs and every value, in a
-   * tight loop. The index after its closing quote, or the chunk length when
-   * the string runs on into the next chunk.
+   * Skip, in a tight loop, a string whose bytes nobody keeps (the URLs of the
+   * formats, and every value). Returns the index after its closing quote, or
+   * the chunk length when the string continues into the next chunk.
    */
   private skipString(chunk: Uint8Array, from: number): number {
     let escaped = this.escaped;
@@ -173,7 +178,7 @@ class FlagScanner {
       if (this.literal.length < DESCRIPTION_PROBE_BYTES) {
         this.literal.push(byte);
       } else {
-        // Longer than a description YouTube allows: it counts unread
+        // Longer than a description YouTube allows: it counts as one without being read further
         this.description = true;
         this.literal = null;
       }
@@ -279,11 +284,11 @@ class FlagScanner {
 }
 
 /**
- * Scan the chunks of an info.json, stopping the pull once the answer is
- * settled: leaving the loop closes the source, so the rest of a file stream
- * is never read. A whole file settles it at the latest at the brace that
- * closes its top-level object, so a source that runs out first ended inside
- * that object, or before any value at all, and is rejected.
+ * Scan the chunks of an info.json, and stop reading once the answer is
+ * known: leaving the loop closes the source, so the rest of a file stream is
+ * never read. A complete file gives the answer at the latest at the brace
+ * that closes its top-level object. A source that runs out first therefore
+ * ended inside that object, or before any value at all, and is rejected.
  */
 export async function scanInfoJsonFlags(chunks: AsyncIterable<Uint8Array>): Promise<InfoJsonFlags> {
   const scanner = new FlagScanner();

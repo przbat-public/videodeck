@@ -11,9 +11,10 @@ import { reactCompiler } from './vite.config.ts';
  * @videodeck/shared and @videodeck/test-infra resolve through their package
  * exports (pnpm workspace symlinks).
  *
- * The components run through React Compiler, the same pass the shipped bundle
- * gets (vite.config.ts), so a journey exercises the compiled code users run.
- * compiler.integration.test.ts fails if that pass goes missing here.
+ * The components go through React Compiler, the same compile step the
+ * shipped bundle gets (vite.config.ts), so the client journey tests run the
+ * compiled code users run. compiler.integration.test.ts fails if this config
+ * stops compiling them.
  */
 export default defineConfig({
   plugins: [react(), reactCompiler],

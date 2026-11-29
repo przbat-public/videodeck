@@ -22,9 +22,10 @@ import { findSubtitleFiles } from '../utils/vttUtils';
  * video whose title changed.
  *
  * The index is derived from disk state and can be rebuilt at any time.
- * archive.txt is not: plain yt-dlp runs share it, and the disk cannot account
- * for every line in it, so this module only ever adds lines and only the
- * reconcile in archive.ts removes them.
+ * archive.txt is not: yt-dlp runs outside the app use it too, and the disk
+ * cannot account for every line in it, so this module only ever adds lines,
+ * and only the archive reconcile in archive.ts (which compares archive.txt
+ * with the disk) removes them.
  * Version 2 added the per-file facts (`subtitleLangs`, `hasComments`,
  * `hasDescription`, `videoBytes`); a version 1 file is rebuilt on read, because
  * its entries cannot answer what a video is still missing.
@@ -41,14 +42,18 @@ export const INDEX_VERSION = 2;
 const INFO_SUFFIX = '.info.json';
 const VIDEO_EXTENSIONS = ['.mp4', '.mkv'];
 const ID_HEAD_BYTES = 8 * 1024;
-/** Read size of the comment flag scan, which ends at the first comment, written after the metadata */
+/**
+ * Chunk size of the scan for the comment flag (utils/infoJsonFlags.ts). The
+ * scan stops at the first comment, which yt-dlp writes after the metadata.
+ */
 const INFO_SCAN_CHUNK_BYTES = 64 * 1024;
 /**
- * The largest info.json parsed whole. Past V8's longest string (536,870,888
- * code units on Node 24) readFile cannot return the file at all, and a UTF-8
- * file never decodes to more code units than it has bytes. Past it only the
- * head is parsed, for the id and the title yt-dlp writes first; the comment
- * flags of the index come from a scan, which has no such limit.
+ * The largest info.json parsed whole. Beyond the longest string V8 (Node's
+ * JavaScript engine) can hold, 536,870,888 UTF-16 code units on Node 24,
+ * readFile cannot return the file at all, and a UTF-8 file never decodes to
+ * more code units than it has bytes. For a larger file only the head is
+ * parsed, for the id and the title that yt-dlp writes first; the index's
+ * comment flags come from a scan, which has no such limit.
  */
 export const MAX_INFO_JSON_BYTES = bufferConstants.MAX_STRING_LENGTH;
 /** How many info.json files are inspected at once when (re)building the index */
@@ -206,8 +211,9 @@ const SUBTITLE_LANG_RE = /\.([A-Za-z][A-Za-z0-9_-]*)\.vtt$/;
 
 /**
  * The subtitle languages of one video, sorted, from its subtitles by the rule
- * the search index uses (utils/vttUtils.ts), so a sibling video's captions stay
- * off it. A file whose name is the stem plus `.vtt` alone belongs to the video
+ * the search index uses (utils/vttUtils.ts), so the captions of a sibling
+ * video (one whose stem is this stem plus a dot and more) are not counted. A
+ * file whose name is the stem plus `.vtt` alone belongs to the video
  * but names no language, so it is left out: the badges report languages, not a
  * file count.
  */
@@ -228,8 +234,8 @@ function subtitleLangsOf(baseName: string, files: Set<string>): string[] {
  * comments on averages over a megabyte per video, most of it the comment
  * list, which yt-dlp writes last. So the file is scanned rather than parsed
  * (utils/infoJsonFlags.ts), up to the first comment once the description is
- * known, and a file of any size, one past the longest string included, costs
- * one read chunk of memory.
+ * known, and a file of any size, even one larger than the longest string V8
+ * can hold, costs one read chunk of memory.
  */
 async function readInfoExtras(infoPath: string): Promise<InfoJsonFlags> {
   try {
@@ -398,24 +404,24 @@ async function saveIndex(folderPath: string, index: FolderIndex): Promise<void> 
 }
 
 /**
- * The tail of each folder's chain of index writes, by resolved path. Every
- * write of the index (a rebuild, a job's refresh, a collection read adding
- * the videos it has never seen) reads or lists the folder and saves what it
- * saw, so two at once let the later save drop what the earlier one added.
- * In the chain they run one after the other. A folder leaves the map once its
- * chain is idle.
+ * The last promise of each folder's chain of index writes, by resolved folder
+ * path. Every write of the index (a rebuild, the index refresh after a job, a
+ * collection read that adds videos it has never seen) reads or lists the
+ * folder and saves what it saw. Two writes at once would let the later save
+ * drop what the earlier one added, so in the chain they run one after the
+ * other. A folder leaves the map once its chain is idle.
  */
 const writeChains = new Map<string, Promise<void>>();
 
 /**
  * Run an index write of the folder once the writes queued before it have
- * settled, failed ones included. A write must not call an exported function
+ * finished, failed ones included. A write must not call an exported function
  * of this module that loads or saves the index of the same folder: it would
  * wait for itself. That includes the readers. loadIndex, and
  * getDownloadStatuses and findEntryByVideoId through it, queue a rebuild in
- * the chain whenever the index is missing, corrupt or outdated, so the wait
- * shows only on such a folder. Inside the chain, read with readIndexFile and
- * rebuild with scanAndSave.
+ * the chain whenever the index is missing, corrupt or outdated, so such a
+ * deadlock would only show on a folder in that state. Inside the chain, read
+ * with readIndexFile and rebuild with scanAndSave.
  */
 function inWriteChain<T>(folderPath: string, write: () => Promise<T>): Promise<T> {
   const key = path.resolve(folderPath);
@@ -488,13 +494,15 @@ async function needsLeadingNewline(filePath: string): Promise<string> {
  * file becomes an entry. Writes the index, and adds every video it found to
  * archive.txt.
  *
- * It never removes an archive line. A rebuild runs on its own, from a GET
- * whenever the index is missing or outdated, and what it cannot read is not
- * gone: a .webm, a video downloaded without its info.json, a line another
- * extractor wrote, or a whole folder on a drive that is away. Rewriting the
- * archive from such a scan dropped those lines silently, and the next channel
- * download fetched those videos again. Removing lines is the reconcile
- * endpoint's job, behind its guard and with a report (archive.ts).
+ * It never removes a line from archive.txt. A rebuild can start without
+ * anyone asking for it, from any GET that finds the index missing or
+ * outdated, and what it cannot read is not necessarily gone: a .webm, a video
+ * downloaded without its info.json, a line another extractor wrote, or a
+ * whole folder on a drive that is not mounted. Rewriting archive.txt from
+ * such a scan dropped those lines silently, and the next channel download
+ * fetched those videos again. Removing lines is the job of the reconcile
+ * endpoint (archive.ts), which refuses to run on a folder that looks like an
+ * unmounted drive, and reports what it changed.
  *
  * The scan runs in the folder's write chain, after the writes queued before it.
  */
@@ -508,9 +516,9 @@ async function scanAndSave(folderPath: string): Promise<FolderIndex> {
   const entries: Record<string, FolderIndexEntry> = {};
 
   const infoFiles = [...files].filter((file) => file.endsWith(INFO_SUFFIX));
-  // Every info.json costs its id head, a stat and a scan up to its first
-  // comment, all I/O-bound; a small pool finishes the folder scan several
-  // times faster than one by one.
+  // Every info.json costs a read of its head for the id, a stat and a scan up
+  // to its first comment, all limited by disk reads; a small pool finishes
+  // the folder scan several times faster than one by one.
   await runPool(infoFiles, INDEX_REBUILD_CONCURRENCY, async (file) => {
     const baseName = file.slice(0, -INFO_SUFFIX.length);
     const videoFile = findVideoFile(baseName, files);
@@ -543,15 +551,17 @@ const readerRebuilds = createSingleFlight<string, FolderIndex>();
 /**
  * Load the index, rebuilding it when missing or unreadable.
  *
- * Readers that land here at once (two tabs, a page and the library frame
- * behind it) share one scan. That saves the scans, and it keeps archive.txt
- * from getting the same lines appended once per reader. Only readers share:
- * the post-job refresh and the rebuild endpoint run their own scan, so a job
- * never joins one that listed the folder before its files landed.
+ * Readers that arrive here at the same time (two tabs, or a page and the
+ * library frame behind it) share one scan. That saves the scans, and it
+ * keeps archive.txt from getting the same lines appended once per reader.
+ * Only readers share: the index refresh after a job and the rebuild endpoint
+ * run their own scan, so a job never reuses a scan that listed the folder
+ * before the job's files were written.
  *
  * The readers' rebuild runs in the folder's write chain and reads the index
- * again first, so readers that found none while a write was in flight take
- * what that write saved instead of scanning the folder a second time.
+ * again first. Readers that found no index while a write was running
+ * therefore take what that write saved instead of scanning the folder a
+ * second time.
  */
 export async function loadIndex(folderPath: string): Promise<FolderIndex> {
   const existing = await readIndexFile(folderPath);
@@ -588,8 +598,9 @@ export async function refreshIndex(
 ): Promise<RefreshResult> {
   // A small tolerance covers filesystems with coarse mtime resolution (exFAT: 2 s)
   const threshold = sinceMs - 2000;
-  // Stems re-read whatever their mtime: a sidecar repair keeps the info.json
-  // it found (--no-overwrites), so the subtitle it fetched changes no mtime
+  // These stems are re-read whatever their mtime: a repair of missing sidecar
+  // files keeps the info.json it found (--no-overwrites), so the subtitle it
+  // fetched changes no info.json mtime
   const also = new Set(alsoBaseNames);
   return refreshEntries(folderPath, () => (baseName, mtimeMs) => mtimeMs >= threshold || also.has(baseName));
 }
@@ -610,7 +621,7 @@ export async function indexUntrackedVideos(folderPath: string): Promise<RefreshR
 /** Decides whether an info.json (by file stem and mtime) is re-read into the index */
 type EntryFilter = (baseName: string, mtimeMs: number) => boolean;
 
-/** A read, change and save of the index, in the folder's write chain so no other write lands in between */
+/** A read, change and save of the index, in the folder's write chain so no other write happens in between */
 function refreshEntries(folderPath: string, filterFor: (index: FolderIndex) => EntryFilter): Promise<RefreshResult> {
   return inWriteChain(folderPath, () => applyRefresh(folderPath, filterFor));
 }

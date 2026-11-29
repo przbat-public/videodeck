@@ -35,13 +35,18 @@ import { killProcessGroup } from './watchdog';
  *    `maxConcurrent` at a time and only one per folder, because every
  *    download appends to that folder's archive.txt.
  *  - `update`: metadata-only refresh (`--skip-download`) of the *existing*
- *    file stem, so no second set of files appears under a new title. It is
- *    staged in `.videodeck-staging/<jobId>/` and merged into the archive by
- *    refreshStaging.ts, never written over it. At most `maxConcurrentUpdates`
- *    at a time, any number per folder: each one touches only its own files.
+ *    stem, so no second set of files appears under a new title. yt-dlp
+ *    writes into a staging directory, `.videodeck-staging/<jobId>/` in the
+ *    channel folder, and refreshStaging.ts merges the result into the
+ *    video's existing files instead of letting yt-dlp write over them. At
+ *    most `maxConcurrentUpdates` at a time, any number per folder: each one
+ *    touches only its own files.
  *
  * The hook that runs after a job rewrites the folder index, so hooks run one
  * at a time per folder whatever the number of yt-dlp processes.
+ *
+ * docs/API.md (section Downloading from YouTube) draws how a queued job gets
+ * its slot.
  *
  * `QueueJob` (the snapshot sent to clients) is defined in shared/api.ts.
  *
@@ -121,17 +126,23 @@ function isActive(job: QueueJob): boolean {
   return job.status === 'queued' || job.status === 'running';
 }
 
-/** Dedup key of a video in a folder; a path cannot hold a NUL, so no two pairs share one */
+/**
+ * The deduplication key of a video in a folder. A path cannot contain the NUL
+ * byte (`\u0000`), so no two folder and video pairs collide.
+ */
 function videoKey(folderPath: string, videoId: string): string {
   return `${folderPath}\u0000${videoId}`;
 }
 
-/** The slots in use, counted once per pump pass */
+/**
+ * The slots in use: how many places under each concurrency limit the jobs
+ * take up, counted once per scheduling pass (pumpPass)
+ */
 interface Slots {
   downloads: number;
   /** Updates and repairs, which share one limit */
   metadata: number;
-  /** Folders a live download holds: only downloads append to archive.txt */
+  /** Folders with a download that runs or still has its yt-dlp process: only downloads append to archive.txt */
   busyFolders: Set<string>;
 }
 
@@ -188,7 +199,7 @@ export class DownloadQueue extends EventEmitter {
   private readonly lastOutputAt = new Map<string, number>();
   /** Jobs killed by the watchdog (retried as transient failures) */
   private readonly hungJobs = new Map<string, true>();
-  /** Staged runs whose commit failed: the reason their job ends as an error */
+  /** Jobs whose staged files could not be merged into the channel folder, with the reason the job fails with */
   private readonly commitFailures = new Map<string, string>();
   /** Jobs a shutdown cancelled, which the state file keeps for the next boot */
   private readonly interruptedByShutdown = new Set<string>();
@@ -198,9 +209,9 @@ export class DownloadQueue extends EventEmitter {
   private readonly logRemainder = new Map<string, string>();
   /** While paused, queued jobs wait; running ones finish (cancel still works) */
   private paused = false;
-  /** A pump pass is running; a pump asked for meanwhile becomes the next pass */
+  /** A scheduling pass (pumpPass) is running; a pump() call made meanwhile runs as the next pass */
   private pumping = false;
-  /** A pump was asked for while a pass ran */
+  /** pump() was called while a pass ran */
   private pumpRequested = false;
   /** Set by stopForShutdown: the state file keeps the last snapshot taken before it */
   private shuttingDown = false;
@@ -246,11 +257,12 @@ export class DownloadQueue extends EventEmitter {
   /**
    * Payload of the last snapshot handed to the write chain, so an unchanged
    * one is not written twice. It is set before the write is chained, not
-   * after it lands: the chain runs in order, so the file ends up holding the
-   * last snapshot queued, and that is what a new one must be compared with.
-   * Comparing with the last write that had landed skipped a cancel whose
-   * snapshot matched the file as it was before an in-flight write, and the
-   * cancelled job came back after the next restart.
+   * after the write finishes: the chain runs in order, so the file ends up
+   * holding the last snapshot queued, and that is what a new one must be
+   * compared with. Comparing with the last finished write once skipped a
+   * cancel: its snapshot matched the file as it was before a write still in
+   * progress, so the cancel was never written, and the cancelled job came
+   * back after the next restart.
    */
   private lastQueuedText = '';
 
@@ -286,8 +298,9 @@ export class DownloadQueue extends EventEmitter {
       .catch(() => undefined)
       .then(() => writeTextAtomic(stateFile, text))
       .catch((error: unknown) => {
-        // A snapshot that never landed must be written again next time, unless
-        // a newer one has been queued since (that one carries the state)
+        // A snapshot whose write failed must be written again next time,
+        // unless a newer one has been queued since (that one carries the
+        // current state)
         if (this.lastQueuedText === text) {
           this.lastQueuedText = '';
         }
@@ -313,13 +326,15 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
-   * Process exit, whatever caused it: kill every tracked process group at
-   * once. The children are detached, so they outlive the server. yt-dlp dies
-   * at its next write into the closed pipe, but an ffmpeg merge runs on, and
-   * the restored job would merge the same file next to it and leave a broken
-   * mp4 the archive then records as done. Synchronous on purpose: an 'exit'
-   * listener cannot await anything. A SIGKILL or an OOM kill of the server
-   * itself stays with the supervisor (Docker and systemd end the whole tree).
+   * On process exit, whatever caused it: kill every tracked process group at
+   * once. The child processes are detached, so they outlive the server.
+   * yt-dlp dies at its next write into the closed pipe, but an ffmpeg merge
+   * keeps running. The restored job would then merge the same file next to
+   * it and leave a broken mp4 that archive.txt records as done. Synchronous
+   * on purpose: an 'exit' listener cannot await anything. When the server
+   * itself is killed by SIGKILL or by the out-of-memory (OOM) killer, the
+   * cleanup is up to the supervisor (Docker and systemd end the whole process
+   * tree).
    */
   killAllProcessesNow(): void {
     for (const child of this.processes.values()) {
@@ -342,8 +357,8 @@ export class DownloadQueue extends EventEmitter {
    * same video would overwrite the file the download is writing.
    */
   enqueue(requests: EnqueueRequest[]): QueueJob[] {
-    // One index for the whole batch: a lookup per request that scanned the
-    // queue made a bulk enqueue cost the batch times the backlog
+    // One lookup map for the whole batch: scanning the queue once per request
+    // made a bulk enqueue cost the batch size times the queue length
     const active = this.activeJobsByVideo();
     const result: QueueJob[] = [];
     for (const request of requests) {
@@ -458,9 +473,9 @@ export class DownloadQueue extends EventEmitter {
       clearTimeout(timer);
       this.retryTimers.delete(job.id);
     }
-    // No live process, so no close handler will ever clean up after this one:
-    // a job in its retry backoff, one the paused queue put back as queued
-    // after its backoff, or one waiting for its post-job hook
+    // No live process, so no 'close' handler will ever clean up after this
+    // job. That is a job in its retry backoff, one the paused queue put back
+    // as queued after its backoff, or one waiting for its post-job hook
     const noCloseHandler = !this.processes.has(job.id);
     job.status = 'cancelled';
     job.finishedAt = new Date().toISOString();
@@ -583,10 +598,11 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
-   * Whether a job holds a slot now. A download holds one while it has a
-   * yt-dlp process, whatever its status: a cancelled job keeps it until the
-   * process really closes, because a SIGTERMed yt-dlp may still be merging or
-   * appending to archive.txt. A metadata job holds one while it runs.
+   * Whether a job takes up a slot (a place under its concurrency limit) now.
+   * A download holds one while it has a yt-dlp process, whatever its status:
+   * a cancelled job keeps it until the process really closes, because a
+   * yt-dlp that got SIGTERM may still be merging or appending to archive.txt.
+   * A metadata job (an update or a repair) holds one while it runs.
    */
   private holdsSlot(job: QueueJob): boolean {
     if (job.type === 'download') {
@@ -634,14 +650,16 @@ export class DownloadQueue extends EventEmitter {
 
   /**
    * Start every queued job that may run, oldest first; a blocked job does not
-   * hold up the ones behind it. A pass counts the slots once and walks the
-   * queue once, so a transition costs the size of the queue and not its
-   * square, and it stops early once both limits are full.
+   * hold up the ones behind it. One run of pump() counts the slots once and
+   * walks the queue once, so each job state change costs time linear in the
+   * queue length rather than quadratic, and the run stops early once both
+   * limits are full.
    *
-   * A pump asked for during a pass becomes the next pass. start() can refuse
-   * a job synchronously and finish it, and that finish pumps: nested inside
-   * the pass, it would start jobs the outer pass never counted, and the outer
-   * pass would then overshoot both limits.
+   * A pump() call made while a run is going waits and becomes the next run,
+   * instead of running inside the current one. start() can refuse a job
+   * synchronously and finish it, and finishing a job calls pump(). Nested
+   * inside the current run, that call would start jobs the outer run never
+   * counted, and the outer run would then go over both limits.
    */
   private pump(): void {
     if (this.pumping) {
@@ -767,11 +785,12 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
-   * Whether a cancelled job's partial files go: only a download leaves any,
-   * and a job the shutdown interrupted keeps them, because the state file
-   * still lists it and the next boot resumes the download with -c from those
-   * very files. A job the user cancelled is gone from the state file, so its
-   * files go even when its process happens to exit during the shutdown.
+   * Whether a cancelled job's partial files are deleted. Only a download
+   * leaves any. A job the shutdown interrupted keeps them, because the state
+   * file still lists it and the next boot resumes the download with `-c`
+   * (continue) from those same files. A job the user cancelled is gone from
+   * the state file, so its files are deleted even when its process happens to
+   * exit during the shutdown.
    */
   private sweepsAfterCancel(job: QueueJob): boolean {
     return job.type === 'download' && !this.interruptedByShutdown.has(job.id);
@@ -882,8 +901,9 @@ export class DownloadQueue extends EventEmitter {
     }
     if (usesStaging(job) && (await this.commentsCutShort(job))) {
       // A retry would fetch the comments from page 1 again and stop at the
-      // same refused page, so the run would never land. The union by id makes
-      // the comments that did arrive safe to merge.
+      // same refused page, so the run would never complete. The merge keeps
+      // the union of the archived and the fresh comments by comment id, so
+      // the comments that did arrive are safe to merge.
       this.appendLog(job, 'YouTube refused a later comment page: merging the comments that arrived, without a retry');
       this.completeRun(job, code);
       return;
@@ -899,7 +919,8 @@ export class DownloadQueue extends EventEmitter {
    * cancelled download was killed mid-write: sweep the temporary files yt-dlp
    * left for THIS job, and only then let the next job in the folder start (the
    * sweep must never run next to a download writing its own partial file). A
-   * staged run leaves the live files as they were; only its directory goes.
+   * run in a staging directory leaves the files in the channel folder as they
+   * were; only its staging directory is removed.
    */
   private async closeStoppedJob(job: QueueJob): Promise<void> {
     if (job.status === 'cancelled' && this.sweepsAfterCancel(job)) {
@@ -931,7 +952,7 @@ export class DownloadQueue extends EventEmitter {
     });
   }
 
-  /** Retry, unless a cancel landed while the run's leftovers were being removed */
+  /** Retry, unless the job was cancelled while the run's leftovers were being removed */
   private retryUnlessStopped(job: QueueJob, code: number | null): void {
     if (job.status === 'running') {
       this.retryOrFail(job, code);
@@ -946,7 +967,7 @@ export class DownloadQueue extends EventEmitter {
     return stagedCommentsInterrupted(job.folderPath, job.id, job.baseName);
   }
 
-  /** The ids of every job still queued or running, whose staging must stay */
+  /** The ids of every job still queued or running, whose staging directories must stay */
   private activeJobIds(): Set<string> {
     const ids = new Set<string>();
     for (const job of this.jobs.values()) {
@@ -958,13 +979,15 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
-   * Remove a staged run's directory, and the leftovers of runs this process no
-   * longer has. Callers check `usesStaging` first, and only call this once the
-   * job's process is gone: removing a directory yt-dlp still writes into would
-   * leave one it re-creates and nobody removes. The check sits at the call
-   * sites because the close path has to stay synchronous for the jobs that
-   * write in place (awaiting anything yields a tick, and the snapshot of a
-   * burst of failing downloads relies on each finish landing with its 'close').
+   * Remove a staged run's directory, and the leftover staging directories of
+   * runs this process no longer knows. Callers check `usesStaging` first, and
+   * call this only once the job's process is gone: removing a directory that
+   * yt-dlp still writes into would leave one that yt-dlp re-creates and
+   * nobody removes. The `usesStaging` check sits at the call sites because
+   * the 'close' path has to stay synchronous for jobs that write straight
+   * into the channel folder: any await yields to the event loop, and the
+   * state snapshot of a burst of failing downloads relies on each job
+   * finishing in the same tick as its 'close' event.
    */
   private async discardStaging(job: QueueJob): Promise<void> {
     await removeStaging(job.folderPath, job.id, this.activeJobIds()).catch((error: unknown) => {
@@ -973,9 +996,9 @@ export class DownloadQueue extends EventEmitter {
   }
 
   /**
-   * Move a staged run into the archive (refreshStaging.ts has the rules). A
-   * commit that fails turns the job into an error with the reason; the index
-   * refresh still runs for whatever landed.
+   * Move a staged run's files into the channel folder (refreshStaging.ts has
+   * the rules). A commit that fails turns the job into an error with the
+   * reason; the index refresh still runs for whatever files were moved.
    */
   private async commitStaging(job: QueueJob): Promise<void> {
     try {
@@ -1004,7 +1027,7 @@ export class DownloadQueue extends EventEmitter {
   /**
    * What runs after a run that ended well: a staged run is committed first
    * (unless the job was cancelled while it waited for its turn, in which case
-   * nothing of it reaches the archive), then the post-job hook.
+   * none of its files reach the channel folder), then the post-job hook.
    */
   private async afterRun(job: QueueJob): Promise<void> {
     if (usesStaging(job)) {

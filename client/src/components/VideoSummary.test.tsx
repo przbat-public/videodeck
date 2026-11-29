@@ -79,11 +79,13 @@ describe('VideoSummary', () => {
 
     await user.click(button);
 
-    // Still that region, now with the text: one mounted with it is not announced
+    // Still the same region node, now holding the text: a live region that
+    // mounts together with its text is not announced
     expect(screen.getByRole('status')).toBe(status);
     expect(status).toHaveTextContent(i18n.t('video.summaryGenerating'));
-    // Busy is the part the request replaces, never the whole section: the
-    // live region sits outside it, so its text is read as it comes
+    // aria-busy marks only the part the request replaces, never the whole
+    // section. The live region sits outside that part, so a screen reader
+    // reads its text as it arrives
     const region = screen.getByRole('region', { name: i18n.t('video.summaryTitle') });
     const busy = region.querySelector('[aria-busy]');
     expect(region).not.toHaveAttribute('aria-busy');
@@ -140,7 +142,8 @@ describe('VideoSummary', () => {
     await user.click(await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }));
 
     const summary = await screen.findByText('Short summary.');
-    // What holds focus is what a screen reader reads out: the qualifier too
+    // A screen reader reads out the element that has focus, so that element
+    // contains the truncation notice too
     expect(document.activeElement).toContainElement(summary);
     expect(document.activeElement).toContainElement(screen.getByText(i18n.t('video.summaryTruncated')));
   });
@@ -166,7 +169,8 @@ describe('VideoSummary', () => {
       </>,
     );
     await user.click(await screen.findByRole('button', { name: i18n.t('video.summaryGenerate') }));
-    // The provider can take a minute, and the user moves on, to the player say
+    // The provider can take a minute, and meanwhile the user moves focus
+    // elsewhere, to the player for example
     const elsewhere = screen.getByRole('button', { name: 'Play' });
     elsewhere.focus();
     answer(reply);
@@ -203,7 +207,8 @@ describe('VideoSummary', () => {
     expect(alert).toHaveClass('ui-error-message--compact');
     const button = screen.getByRole('button', { name: i18n.t('video.summaryGenerate') });
     expect(button).toBeEnabled();
-    // Back on the button that was disabled under it, ready for a retry
+    // Focus is back on the button, which lost it when it turned disabled, ready
+    // for a retry
     expect(document.activeElement).toBe(button);
     const region = screen.getByRole('region', { name: i18n.t('video.summaryTitle') });
     expect(region).not.toHaveAttribute('aria-busy');

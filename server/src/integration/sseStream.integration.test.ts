@@ -24,7 +24,8 @@ describe('download-video SSE stream cleanup on client disconnect', () => {
   let env: DeepServerTestEnv;
   // The app's queue singleton, loaded once the environment is up: a static
   // import would load it first, with the developer's yt-dlp path, queue file
-  // and Elasticsearch URL, and the boot refuses that order
+  // and Elasticsearch URL, and createDeepServerTestEnv refuses to start after
+  // such an import
   let downloadQueue: DownloadQueue;
 
   beforeAll(async () => {

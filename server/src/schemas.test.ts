@@ -188,7 +188,8 @@ describe('response shapes', () => {
       status: 'none',
       canGenerate: false,
     });
-    // The body a summary GET answered before it only read
+    // The body a summary GET answered while it still generated summaries,
+    // before it became read-only
     expect(VideoSummaryResponseSchema.safeParse({ summary: 'Text' }).success).toBe(false);
     expect(VideoSummaryResponseSchema.safeParse({ status: 'ready' }).success).toBe(false);
     expect(VideoSummaryReadySchema.safeParse({ status: 'none', canGenerate: true }).success).toBe(false);

@@ -19,17 +19,19 @@ import { findVideo } from './helpers';
  * details panel render.
  *
  * The text fields, the counts and the paths come from the video's index
- * document, which the lookup already fetched; the info.json is read only for
- * its comments, through the comment store, which parses it once per mtime. A
- * file rewritten outside the app shows its old fields until the folder is
- * indexed again, and its comments at once. Subtitle tracks come from the
+ * document, which the lookup has already fetched. The info.json is read only
+ * for its comments, through the comment store, which parses each file once
+ * per modification time (mtime). So when an info.json is rewritten outside
+ * the app, the details show its old fields until the folder is indexed
+ * again, but its new comments at once. Subtitle tracks come from the
  * folder listing, with the indexed subtitle path as the fallback for videos
  * indexed before that listing existed.
  */
 
 /**
- * VTT files of a video, by the rule the index uses (utils/vttUtils.ts), sorted
- * by name; [] when the folder is unreadable.
+ * The WebVTT subtitle files (.vtt) of a video, found by the rule the index
+ * uses (utils/vttUtils.ts) and sorted by name; [] when the folder is
+ * unreadable.
  */
 async function listSubtitles(folderPath: string, baseName: string): Promise<SubtitleTrack[]> {
   try {
@@ -81,9 +83,9 @@ export const getDetails: RouteHandler<{ identifier: string }, VideoDetailsRespon
     return;
   }
 
-  // The details response carries only the first page; the rest comes from
-  // GET /:identifier/comments, and the comment store parses a huge info.json
-  // once per mtime for both
+  // The details response carries only the first page of comments; the rest
+  // comes from GET /:identifier/comments. The comment store parses a huge
+  // info.json once per modification time and serves both routes from it
   let commentsTree: CommentWithReplies[] | null;
   try {
     commentsTree = await loadCommentTree(video.folderPath, video.baseName);

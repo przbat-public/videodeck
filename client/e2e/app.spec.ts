@@ -279,7 +279,7 @@ test.describe('video details', () => {
       'src',
       `/api/videos/file/v1.en.vtt?folder=${encodeURIComponent('/videos/e2e')}`,
     );
-    // A page view only reads the summary; the button makes it
+    // Opening the page only reads the stored summary; the button generates one
     const generate = page.getByRole('button', { name: 'Wygeneruj streszczenie' });
     await expect(generate).toBeVisible();
     await expect(page.getByText('Streszczenie E2E')).toHaveCount(0);

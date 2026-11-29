@@ -60,7 +60,7 @@ interface SearchBody {
   sort?: unknown;
 }
 
-/** The last search the app sent to the fake ES: the names it targeted and its parsed body */
+/** The last search the app sent to the fake Elasticsearch: the index names it targeted and its parsed body */
 const lastSearch = () => {
   const last = env.fakeEs.searchLog.at(-1);
   expect(last, 'the app never searched the fake Elasticsearch').toBeDefined();
@@ -118,8 +118,9 @@ describe('search journey — real user, real backend, fake Elasticsearch', () =>
   });
 
   it('sorts a typed phrase by relevance and the cleared one newest first', async () => {
-    // The title answers the phrase; the newer vlog shares one common word with
-    // it, in its only comment. Newest first put the vlog on top of the pizza.
+    // The pizza video's title matches the phrase; the newer vlog shares one
+    // common word with it, in its only comment. Sorted newest first, the vlog
+    // came out above the pizza video.
     await env.seedFolder('channel-relevance', {
       ...videoFiles('relevance01', 'Jak zrobić pizzę', { upload_date: '20230101' }),
       ...videoFiles('relevance02', 'Vlog z wakacji', {

@@ -7,20 +7,29 @@ import { initialState, VideoSummaryActionType, videoSummaryReducer } from '../re
 import { ApiRequestError, apiGet, apiSend } from '../utils/apiClient';
 import type { ApiFailure } from '../utils/apiFailure';
 
-/** Where this video's summary is read and made, and the signal that ends both with the page */
+/**
+ * This video's summary path, used by the GET and the POST, and the abort
+ * signal that cancels both when the page closes or moves to another video
+ */
 interface SummaryTarget {
   path: string;
   signal: AbortSignal;
 }
 
-/** The guard's refusals: the API token (401), the page's origin (403) and the rate limit (429) */
+/**
+ * Refusals that come before any route under /api: 401 for a missing or wrong
+ * API token and 403 for an untrusted page origin, both from the access check,
+ * and 429 from the rate limit once it is reached
+ */
 const GUARD_STATUSES: ReadonlySet<number> = new Set([401, 403, 429]);
 
 /**
- * A refused POST: the missing key on the 503 that says so, the guard's own
- * text for its refusals (it names the setting a 401 or 403 needs), as the
- * other writes show it, and the generic failure otherwise (a 503 with
- * Elasticsearch down included)
+ * The message for a failed POST. A 503 that is not about Elasticsearch means
+ * no AI provider key is set, and the message names the keys. A refusal with
+ * one of those statuses shows the server's own text, the way the app's other
+ * write requests show it, since that text names the setting a 401 or 403
+ * needs. Everything else, a 503 with Elasticsearch down included, gets the
+ * generic failure message.
  */
 function generateFailure(failure: ApiFailure, status: number): string {
   if (status === 503 && !failure.elasticsearchDown) {
@@ -32,7 +41,7 @@ function generateFailure(failure: ApiFailure, status: number): string {
   return i18n.t('video.summaryFailed');
 }
 
-/** The read on mount: the stored summary, or whether the button may offer one */
+/** The GET when the page opens: the stored summary, or whether the "Generate summary" button should show */
 async function readSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummaryAction>): Promise<void> {
   dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_START });
   try {
@@ -43,9 +52,10 @@ async function readSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummar
     dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: answer });
   } catch (err) {
     if (target.signal.aborted) {
-      return; // unmounted / superseded: nothing to report
+      return; // the page closed or moved to another video: nothing to report
     }
-    // A 404 means no video or no subtitle file behind it: nothing to summarize, not an error
+    // A 404 means the server knows no such video, or the video has no
+    // subtitle file: nothing to summarize, not an error
     dispatch(
       err instanceof ApiRequestError && err.status === 404
         ? { type: VideoSummaryActionType.RESET }
@@ -54,7 +64,7 @@ async function readSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummar
   }
 }
 
-/** The button's bodiless POST: the summary it made, or why it failed */
+/** The POST the button sends, with no body: the summary it made, or why it failed */
 async function postSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummaryAction>): Promise<void> {
   dispatch({ type: VideoSummaryActionType.GENERATE_SUMMARY_START });
   try {
@@ -65,7 +75,7 @@ async function postSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummar
     dispatch({ type: VideoSummaryActionType.FETCH_SUMMARY_SUCCESS, payload: answer });
   } catch (err) {
     if (target.signal.aborted) {
-      return; // unmounted / superseded: nothing to report
+      return; // the page closed or moved to another video: nothing to report
     }
     dispatch({
       type: VideoSummaryActionType.FETCH_SUMMARY_ERROR,
@@ -76,15 +86,16 @@ async function postSummary(target: SummaryTarget, dispatch: Dispatch<VideoSummar
 
 interface UseVideoSummaryResult {
   state: VideoSummaryState;
-  /** Ask the server to make the summary (the button); a page view never does */
+  /** Asks the server to make the summary. Only the button calls it; opening the page never does */
   generate: () => void;
 }
 
 /**
- * The AI summary of a video. The mount only reads (GET): a stored summary
- * shows at once, and without one the state says whether the server could make
- * it. Only generate() makes one, with a bodiless POST. Progress and failures
- * stay in the state for the section to show; no toasts.
+ * The AI summary of a video. When the page opens, the hook only reads (a
+ * GET): a stored summary shows at once, and without one the state says
+ * whether the server could make it. Only generate() makes one, with a POST
+ * that has no body. Progress and failures stay in the state for the summary
+ * section to show, not in toast pop-ups.
  */
 export function useVideoSummary(baseName: string | undefined, subtitlePath: string | undefined): UseVideoSummaryResult {
   const [state, dispatch] = useReducer(videoSummaryReducer, initialState);

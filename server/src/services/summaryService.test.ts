@@ -45,7 +45,10 @@ This is a test subtitle
 00:00:05.000 --> 00:00:08.000
 And another one`;
 
-/** sha256 of VTT's text as the extractor returns it: 'This is a test subtitle And another one' */
+/**
+ * The SHA-256 digest of the `VTT` fixture's text as the extractor returns
+ * it: 'This is a test subtitle And another one'
+ */
 const VTT_DIGEST = '437f97306cfa1537d7fa17b8fb0f1f5d5725ff4603382981798fd109b3ef7085';
 
 const mockOpenAIInstance = {
@@ -100,8 +103,9 @@ const RETRY_AFTER_SECONDS = 1;
 const RETRY_AFTER_MS = RETRY_AFTER_SECONDS * 1000;
 
 /**
- * A 429 shaped the way the openai SDK throws it: the SDK hands its errors the
- * fetch Response's Headers object, not a plain record of header names.
+ * A 429 shaped the way the openai client package throws it: the package hands
+ * its errors the fetch Response's Headers object, not a plain record of header
+ * names.
  */
 function rateLimitError(): Error {
   return Object.assign(new Error('Rate limit exceeded'), {
@@ -404,7 +408,7 @@ describe('generateSummary', () => {
     const files: Record<string, string> = { [SUBTITLE_PATH]: VTT };
     mockFiles(files);
     mockOpenAIInstance.chat.completions.create.mockImplementation(async () => {
-      // A refresh commits other words while the provider works
+      // An update commits a subtitle with other words while the provider works
       files[SUBTITLE_PATH] = VTT.replace('And another one', 'Something else entirely');
       return mockCompletion('Fresh summary');
     });
@@ -637,11 +641,12 @@ This is a test subtitle`;
     errorSpy.mockRestore();
   });
 
-  it('writes no digest when the marker of a cut input fails', async () => {
+  it('writes no digest when writing the truncation marker of a cut input fails', async () => {
     const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {
       /* silence the expected save failure */
     });
-    // Over gpt-4o's 25,000-token input budget, so the input is cut and the marker is due
+    // Over gpt-4o's 25,000-token input budget, so the input is cut and the
+    // truncation marker (<stem>.summary.truncated) has to be written
     mockFiles({ [SUBTITLE_PATH]: `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n${'many words '.repeat(12_000)}` });
     mockFileHandle.writeFile.mockImplementation(async (text) => {
       if (text === '1') {
@@ -746,7 +751,8 @@ This is a test subtitle`;
   });
 
   it('shares one OpenAI call between concurrent requests for the same video', async () => {
-    // By path: the second request joins before it reads anything
+    // Keyed by the summary file path: the second request finds the running call
+    // and waits for it before it reads anything
     mockFiles({ [SUBTITLE_PATH]: VTT });
     let resolveCreate: (value: unknown) => void = () => {
       /* replaced by the pending create promise's executor below */
@@ -776,7 +782,7 @@ This is a test subtitle`;
     ]);
   });
 
-  it('lets a POST that arrives during a running call join it, though its own read would end after that call', async () => {
+  it('lets a POST that arrives during a running call share it, though its own read would end after that call', async () => {
     // Stale by its digest, so every cache read hashes the whole subtitle
     const files: Record<string, string> = {
       [SUMMARY_PATH]: 'Old summary',
@@ -837,8 +843,8 @@ This is a test subtitle`;
 
     expect(result).toEqual({ summary: 'The video is about', truncated: true });
     expect(mockFileHandle.writeFile).not.toHaveBeenCalled();
-    // An older summary and its digest stay as they were: still stale, never
-    // turned over to the file-time rule
+    // An older summary and its digest stay as they were: still stale by the
+    // digest, and never judged by file times instead
     expect(mockedFs.rm).not.toHaveBeenCalled();
   });
 
@@ -994,13 +1000,13 @@ This is a test subtitle`;
 describe('readCachedSummary', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    // No key at all: the GET needs none
+    // No provider configured at all: the GET needs none
     clearProviderEnv();
     mockedFs.realpath.mockImplementation((p) => Promise.resolve(String(p)));
     mockedFs.stat.mockImplementation(async (p) => ({ mtimeMs: String(p).includes('.summary') ? 999 : 1 }) as never);
   });
 
-  it('reads a current summary and its marker without a provider or a write', async () => {
+  it('reads a current summary and its truncation marker without a provider or a write', async () => {
     mockFiles({ [SUMMARY_PATH]: '  Cached summary\n', [TRUNCATED_MARKER_PATH]: '1' });
 
     await expect(readCachedSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: true });
@@ -1011,7 +1017,8 @@ describe('readCachedSummary', () => {
   });
 
   it('reads none for a missing or an empty summary', async () => {
-    // A key, so a read that fell through to generation would reach for the subtitle
+    // A provider is configured, so a read that fell through to generation
+    // would reach for the subtitle
     process.env.OPENAI_API_KEY = 'k';
     mockFiles({});
     await expect(readCachedSummary(INPUT)).resolves.toBeNull();
@@ -1030,7 +1037,7 @@ describe('readCachedSummary', () => {
     mockFiles({ [SUMMARY_PATH]: 'Cached summary', [DIGEST_PATH]: `${VTT_DIGEST}\n`, [SUBTITLE_PATH]: VTT });
 
     await expect(readCachedSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: false });
-    // The POST serves it too, with no key and no call
+    // The POST serves it too, with no provider configured and no call
     await expect(generateSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: false });
 
     expect(MockedOpenAI).not.toHaveBeenCalled();
@@ -1038,7 +1045,8 @@ describe('readCachedSummary', () => {
   });
 
   it('reads none when the words changed, even under an older subtitle time', async () => {
-    // The summary file is newer, which the file-time rule took for current
+    // The summary file is newer, which the old rule, comparing file times, took
+    // for current
     mockFiles({
       [SUMMARY_PATH]: 'Cached summary',
       [DIGEST_PATH]: summaryInputDigest('Words the subtitle no longer has'),
@@ -1075,7 +1083,7 @@ describe('readCachedSummary', () => {
     expectNoWrites();
   });
 
-  it('keeps the file-time rule for a summary without a digest file', async () => {
+  it('judges a summary without a digest file by file times, as before digests existed', async () => {
     mockFiles({ [SUMMARY_PATH]: 'Cached summary', [SUBTITLE_PATH]: VTT });
     await expect(readCachedSummary(INPUT)).resolves.toEqual({ summary: 'Cached summary', truncated: false });
     expect(mockedFs.readFile).not.toHaveBeenCalledWith(SUBTITLE_PATH, 'utf-8');
@@ -1101,7 +1109,8 @@ describe('readCachedSummary', () => {
 
   it('reads none for a stem that is not one path segment, without touching the disk', async () => {
     // The stem stays inside the folder on purpose: one that climbs out ('../x')
-    // is refused by the containment check before realpath runs, guard or not
+    // is refused by the containment check before realpath runs, with or
+    // without the one-path-segment check this test is about
     mockFiles({ '/test/videos/sub/x.summary.txt': 'Planted summary' });
 
     await expect(readCachedSummary({ ...INPUT, baseName: 'sub/x' })).resolves.toBeNull();

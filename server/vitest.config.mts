@@ -18,9 +18,10 @@ export default defineConfig({
     // Every mock starts a test the way vi.fn(impl) built it: no stub and no
     // queued once-answer left by the test before. The default, clearMocks,
     // only empties the call log and keeps both, so a stub answered the next
-    // test and the shuffled nightly decided which tests passed. restoreMocks
-    // would only undo spyOn. The reset runs before beforeEach, so a default a
-    // hook installs still holds (src/test/mockIsolation.test.ts pins this).
+    // test, and the nightly workflow (.github/workflows/nightly.yml), which
+    // shuffles the test order, decided which tests passed. restoreMocks would
+    // only undo spyOn. The reset runs before beforeEach, so a default a hook
+    // installs still holds (src/test/mockIsolation.test.ts checks this).
     mockReset: true,
     coverage: {
       provider: 'v8',

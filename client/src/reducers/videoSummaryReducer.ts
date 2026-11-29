@@ -2,13 +2,16 @@ import type { VideoSummaryResponse } from '@videodeck/shared/api';
 
 export interface VideoSummaryState {
   summary: string | null;
-  /** The subtitles were cut to the model's input budget, or a POST's answer stopped at its output limit */
+  /**
+   * The subtitles were cut to fit the AI model's input limit, or the model's
+   * answer to a POST stopped at its output limit
+   */
   truncated: boolean;
-  /** Nothing is stored and the server could make it: the button */
+  /** No summary is stored and the server could make one, so the "Generate summary" button shows */
   canGenerate: boolean;
-  /** The read on mount runs */
+  /** The GET that runs when the page opens is in progress */
   loading: boolean;
-  /** The POST runs */
+  /** The POST that makes the summary is in progress */
   generating: boolean;
   error: string | null;
 }
@@ -38,7 +41,7 @@ export const initialState: VideoSummaryState = {
   error: null,
 };
 
-/** What an answer of either request leaves on screen */
+/** What the section shows after an answer to either request, the GET or the POST */
 function answered(payload: VideoSummaryResponse): VideoSummaryState {
   if (payload.status === 'ready') {
     return { ...initialState, summary: payload.summary, truncated: payload.truncated === true };
@@ -63,7 +66,7 @@ export function videoSummaryReducer(state: VideoSummaryState, action: VideoSumma
     case VideoSummaryActionType.FETCH_SUMMARY_SUCCESS:
       return answered(action.payload);
     case VideoSummaryActionType.FETCH_SUMMARY_ERROR:
-      // The offer stays, so a failed click can be retried
+      // canGenerate keeps its value, so the button stays and a failed click can be retried
       return {
         ...state,
         loading: false,

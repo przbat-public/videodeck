@@ -82,9 +82,10 @@ describe('buildYtDlpArgs', () => {
 
   it('refuses a stem yt-dlp would read as an environment variable', () => {
     // yt-dlp expands environment variables in -o before it fills in the
-    // fields, and `$$` is no escape on POSIX, so `$API_TOKEN.%(ext)s` would
-    // name the file after the token. App downloads pass --restrict-filenames,
-    // which drops `$`; only a file named by hand reaches this check.
+    // fields, and `$$` is no escape on Linux or macOS, so
+    // `$API_TOKEN.%(ext)s` would name the file after the token. App downloads
+    // pass --restrict-filenames, which drops `$`; only a file named by hand
+    // reaches this check.
     for (const baseName of ['$HOME', `\${TMPDIR}x`, '$API_TOKEN', 'Price $5']) {
       expect(() => buildYtDlpArgs({ ...job, type: 'update', baseName })).toThrow(/baseName/);
       expect(() => buildYtDlpArgs({ ...job, type: 'repair', baseName })).toThrow(/baseName/);
@@ -179,10 +180,11 @@ describe('buildYtDlpArgs', () => {
 });
 
 describe('runYtDlp', () => {
-  it('rejects a run whose stdout passes the cap, so a cut listing never reads as complete', async () => {
+  it('rejects a run whose stdout exceeds the cap, so a cut listing never reads as complete', async () => {
     // A flat playlist of a very large channel can pass the cap; resolving with
     // the part that fit replaced list.json with the newest videos only. Node
-    // stands in for yt-dlp: about 80 MiB of NDJSON, then a clean exit.
+    // stands in for yt-dlp: about 80 MiB of newline-delimited JSON (NDJSON),
+    // then a clean exit.
     const script =
       'const line = \'{"id":"x"}\\n\'.repeat(1024 * 1024); for (let i = 0; i < 7; i += 1) process.stdout.write(line);';
 
@@ -192,10 +194,10 @@ describe('runYtDlp', () => {
     );
 
     expect(failure).toBeInstanceOf(Error);
-    expect(failure instanceof Error ? failure.message : '').toMatch(/output passed 64 MiB/);
+    expect(failure instanceof Error ? failure.message : '').toMatch(/output over 64 MiB/);
   });
 
-  it('keeps only the tail of a long stderr in the failure message', async () => {
+  it('keeps only the end of a long stderr in the failure message', async () => {
     // yt-dlp prints the ERROR line that explains a failure last, after any
     // warnings. Node stands in for yt-dlp and writes 4 MB of warnings first.
     const script = [
@@ -211,7 +213,8 @@ describe('runYtDlp', () => {
     expect(failure).toBeInstanceOf(Error);
     const message = failure instanceof Error ? failure.message : '';
     expect(message).toMatch(/exited with code 1: /);
-    // Numbers and booleans, so a failing run does not print 4 MB
+    // Assert on numbers and booleans, so a failing run does not print the 4 MB
+    // message
     expect(Buffer.byteLength(message)).toBeLessThan(128 * 1024);
     expect(message.includes('HEAD-MARKER')).toBe(false);
     expect(message.endsWith('ERROR: TAIL-MARKER')).toBe(true);
@@ -233,7 +236,7 @@ describe('runYtDlp', () => {
   });
 });
 
-/** The fake binary the deep tests run, as an absolute path */
+/** The fake yt-dlp that the in-process server tests (createDeepServerTestEnv) run, as an absolute path */
 const FAKE_YTDLP = path.join(__dirname, '../../../scripts/fake-bin/yt-dlp');
 
 /**
@@ -281,7 +284,7 @@ describe('a relative YTDLP_PATH', () => {
   // spawn resolves a command with a slash against the child's working
   // directory. The boot check runs in the server's own, while a queue job and
   // the playlist fetch run in the channel folder, so the boot could report a
-  // version while every job failed with ENOENT.
+  // version while every job failed with `ENOENT` (no such file).
   const relative = path.relative(process.cwd(), FAKE_YTDLP);
 
   it('runs the same binary whatever folder the run starts in', async () => {
