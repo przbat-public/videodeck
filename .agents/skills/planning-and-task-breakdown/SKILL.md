@@ -28,7 +28,7 @@ the repo green when finished.
 2. **One commit.** A task ships as at most one commit on the branch.
 3. **Verifiable.** Each task carries an acceptance criterion that is a
    command or a test name, not a wish:
-   `pnpm run test:scripts`, `cd client && pnpm run test:run -- -t "search
+   `pnpm run test:scripts`, `cd client && pnpm run test:run -t "search
    submits on Enter"`.
 4. **Ordered.** Dependencies first: shared contract before the server,
    server before the client integration, UI copy with the component.
@@ -39,7 +39,7 @@ the repo green when finished.
 
 ```markdown
 - [ ] T1: add `planId` to the queue item schema (shared/schemas.ts)
-  acceptance: `cd server && pnpm run test -- -t "queue item schema"`
+  acceptance: `cd server && pnpm run test -t "queue item schema"`
 - [ ] T2: ...
 ```
 

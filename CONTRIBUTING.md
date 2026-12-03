@@ -86,8 +86,8 @@ files automatically.
   primary linter. Its rules are strict (`noExplicitAny`, `noNonNullAssertion`,
   cognitive complexity ≤ 15, `noConsole`, …). Fix violations in code, never
   disable a rule; a false positive gets a per-line `biome-ignore` with a
-  rationale. ESLint covers only what Biome cannot (type-aware TS, React
-  hooks, Playwright).
+  rationale. ESLint covers only what Biome cannot (TypeScript and React
+  rules, Playwright, and the CSS Baseline check on the client stylesheets).
 - **UI text** lives in i18n catalogs (`client/src/i18n/locales/`), Polish by
   default, with an English catalog; `client/src/i18n/locales.test.ts` enforces
   key parity between languages.
@@ -104,8 +104,8 @@ files automatically.
 Dependabot deliberately holds back three packages
 (`.github/dependabot.yml`). Upgrade each one by hand, when the time comes:
 
-- **`typescript` (semver-major)**: a TS major breaks the type-aware lint
-  toolchain first (`typescript-eslint` peer range). Upgrade TS +
+- **`typescript` (semver-major)**: a TS major breaks the ESLint toolchain
+  first (`typescript-eslint` peer range). Upgrade TS +
   `typescript-eslint` + eslint toolchain in one PR.
 - **`@types/node` (semver-major)**: the runtime is pinned to **Node 24**
   (`.nvmrc`, the `engines` fields, the CI setup action and the Docker
@@ -126,7 +126,9 @@ major PR; their 4.x and 2.x API migrations are already done.
    than a trivial fix. Discuss before building.
 2. Branch off `main`, keep commits focused.
 3. Run the full gate list above locally.
-4. PRs are linted/typechecked/tested in CI; the e2e suite runs on every PR.
+4. PRs are linted, typechecked and tested in CI. A PR that changes code runs
+   every job, both Playwright suites included; a documentation-only PR runs
+   lint and the unit tests, and the other jobs report as skipped.
    Reviewers are humans. Small, well-described PRs land fastest.
 
 ## Project layout
@@ -135,7 +137,8 @@ major PR; their 4.x and 2.x API migrations are already done.
 server/            Express 5 + ES + download queue (yt-dlp) + AI summaries (OpenAI or DeepSeek)
 client/            React 19 + Vite UI (i18n pl/en, Playwright e2e)
 chrome-extension/  MV3 extension: enqueue videos from YouTube (SSE progress)
-shared/            zod API contract + helpers shared by server and extension
+shared/            zod API contract + helpers shared by the server, the client and the extension
+test-infra/        shared test infrastructure: fake Elasticsearch, mock OpenAI, the in-process server env
 ```
 
 See [docs/API.md](docs/API.md) for the API reference and

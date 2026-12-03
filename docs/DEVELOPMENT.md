@@ -7,16 +7,19 @@ in the README; AGENTS.md and CONTRIBUTING.md hold the working agreements.
 
 ## Linting and Formatting
 
-The project uses Biome (formatter + linter) and ESLint (type-aware rules)
-to keep the code consistent.
+The project uses Biome (formatter + linter) and ESLint (TypeScript, React,
+Playwright and CSS rules) to keep the code consistent.
 
 Biome's `biome.json` in the root directory is the single source of truth for
 formatting (single quotes, line width 120) and for the strict lint rules
 (`noExplicitAny`, `noNonNullAssertion`, cognitive complexity ≤ 15,
-`noConsole`, …). ESLint's flat config (`eslint.config.mjs`) covers `server/`,
-`client/`, `shared/`, and `chrome-extension/src/` (the generated `*.js` files
-of the extension are ignored) and carries only the rules Biome cannot handle:
-type-aware TypeScript checks, React hooks and Playwright. Flat config only
+`noConsole`, …). ESLint's flat config (`eslint.config.mjs`) covers `server/src/`,
+`shared/`, `client/src/` (TypeScript and the stylesheets), `client/e2e/` and
+`chrome-extension/src/` (the generated `*.js` files of the extension are
+ignored) and carries only the rules Biome cannot handle: the typescript-eslint
+recommended set (no type information), React rules (`@eslint-react`,
+react-hooks, react-refresh), Playwright rules and the CSS rules of
+`@eslint/css`, which hold the stylesheets to Baseline 2025. Flat config only
 lints files below its own directory, and `shared/` sits outside both
 workspaces, which is why lint and formatting are run from the root. The
 configuration tells the React plugin that the project targets React 19
@@ -27,16 +30,17 @@ configuration tells the React plugin that the project targets React 19
 
 ```bash
 pnpm run lint          # biome check + repository-invariant scripts
-pnpm run lint:types    # eslint --max-warnings 0 (type-aware, React, Playwright)
+pnpm run lint:types    # eslint --max-warnings 0 (TypeScript, React, Playwright, CSS)
 ```
 
 ESLint runs with zero tolerance (`--max-warnings 0`): every ESLint warning
 fails the run, so the list of issues cannot grow. Biome fails the run only
 on errors. A rule at warning level, such as `noBarrelFile` and
 `noReExportAll`, the two rules `biome.json` sets to `warn`, prints its
-findings and the run still passes. Where an indexed access is genuinely
-safe (e.g. yt-dlp log lines that never change order), a deliberate
-`eslint-disable` with justification is used.
+findings and the run still passes. The only ESLint exceptions in the app
+code are per-line `eslint-disable-next-line react-hooks/set-state-in-effect`
+comments on the client's fetch-on-mount effects, each naming its reason
+(the rule note in `eslint.config.mjs` explains why the rule over-reports).
 
 ### Auto-fixing errors
 
@@ -119,10 +123,13 @@ minimization of counterexamples; on the server and extension side.
 **End-to-end tests (Playwright)**: the real app (Vite) with the API mocked
 at the browser level; no backend and no Elasticsearch. Scenarios:
 URL-driven search, "Show more" (pl: „Pokaż więcej") pagination, the details page
-with the player and subtitles, the status page:
+with the player and subtitles, the channel console (`/download`), the
+language and theme switches, the Elasticsearch outage banner, the library
+arrival notice, and the responsive layout at phone, tablet and desktop widths:
 
 ```bash
 pnpm run test:e2e  # first run and after every Playwright upgrade: cd client && pnpm exec playwright install chromium
+pnpm run test:e2e:preview  # the same suite against the production build, served by vite preview
 ```
 
 The suite reuses a server already listening on port 3000, which is convenient
@@ -147,13 +154,15 @@ cd client && pnpm run test:coverage
 
 Coverage reports are generated in the `coverage/` folder.
 
-The backend and frontend have coverage thresholds configured
-(`test.coverage.thresholds` in `server/vitest.config.mts` and
-`client/vite.config.ts`).
+Each of the three apps has coverage thresholds
+configured (`test.coverage.thresholds` in `server/vitest.config.mts`,
+`client/vite.config.ts` and `chrome-extension/vitest.config.ts`), and
+`pnpm run test:coverage` from the root runs all three.
 The thresholds sit just below the current level. They are meant to catch
 regressions, not to be a goal in themselves. When coverage grows, it is worth
-raising them. The Chrome extension has unit tests without thresholds. It is
-small, pure logic in `chrome-extension/src/lib/`.
+raising them. The extension's coverage counts every file in
+`chrome-extension/src/`: the service worker, the content script, the popup
+and the options page.
 
 ## Development best practices
 
@@ -194,7 +203,7 @@ flowchart TD
 
 - **TypeScript** - strong typing across the project (details below)
 - **Unit tests** - high test coverage (Vitest)
-- **Linting** - Biome (strict rules) + ESLint (type-aware) to check code quality
+- **Linting** - Biome's strict rules first, ESLint for what Biome cannot check (see Linting and Formatting above)
 - **Formatting** - Biome for consistent formatting
 - **Validation** - checking API parameters and file paths
 
@@ -229,7 +238,7 @@ All three projects are compiled with TypeScript 6.0 (the same version Cursor use
 | `noUnusedLocals`, `noUnusedParameters`                                  | unused variables are a compile error (deliberately ignored parameters start with `_`)                                                                                          |
 | `verbatimModuleSyntax` (client, extension)                              | types are imported via `import type`; on the server, ESLint enforces the same (`consistent-type-imports`)                                                                      |
 
-**The shared API contract** lives in the `@videodeck/shared` workspace package: the zod schemas (`schemas.ts`) are the single source of truth for response shapes, and `api.ts` re-exports the types derived with `z.infer` (plus request types and the event types of the Server-Sent Events (SSE) streams). The server, client, and extension import the types as `@videodeck/shared/api`; the client **parses** every response against a schema (parse, don't trust), and the server route tests check responses against the same schemas, so types and validation cannot drift apart. `api.ts` stays types-only (`import type` enforced by ESLint), while `schemas.ts`, `sse.ts` and `youtube.ts` are deliberate runtime modules the extension shares with the server, and `progress.ts` is the server's alone.
+**The shared API contract** lives in the `@videodeck/shared` workspace package: the zod schemas (`schemas.ts`) are the single source of truth for response shapes, and `api.ts` re-exports the types derived with `z.infer` (plus request types and the event types of the Server-Sent Events (SSE) streams). The server, client, and extension import the types as `@videodeck/shared/api`; the client **parses** every response against a schema (parse, don't trust), and the server route tests check responses against the same schemas, so types and validation cannot drift apart. `api.ts` stays types-only (`import type` enforced by ESLint). The runtime modules are deliberate: `schemas.ts` is shared by all three apps, `sse.ts` by the client and the extension, `youtube.ts` by the server and the extension, `dates.ts` and `search.ts` by the server and the client, and `progress.ts` is the server's alone.
 
 Express routers use `RouteHandler<Params, Response>` from `server/src/routes/http.ts`: path params are derived from the route pattern, `req.body` is typed `unknown` and narrowed with the `readBody`/`readString` helpers, and `res.json()` only accepts the contract type (or `ApiError`). `any` is banned by lint (`no-explicit-any: error`) in code and tests.
 ## Frontend architecture
@@ -240,8 +249,9 @@ A short overview of the client's architectural decisions and what was consciousl
 - **Reducers on `as const`**: action types are `as const` + a union type
   instead of enums (less runtime code, full literal inference in `switch`).
 - **`useDebouncedValue`**: a single debounce hook (search phrase and channel filter).
-- **Virtualization**: the channel's video list (Status) uses react-window
-  (`VariableSizeList`, thousands of rows); the search result grid is a
+- **Virtualization**: the channel's video list on the channel console uses
+  react-window 2 (`List` with `useDynamicRowHeight`, thousands of rows of
+  measured height); the search result grid is a
   responsive grid of variable-height cards, so instead of react-window
   it uses `content-visibility: auto` (the browser skips rendering cards
   off-screen).
@@ -290,7 +300,7 @@ each idea.
 - **Truncation marker**: `<stem>.summary.truncated`, a file holding `1` when the summary was made from a subtitle cut to fit the AI model's input budget.
 - **Human track, machine captions**: A human track is a subtitle a person wrote, which `info.json` lists under `subtitles`. Machine captions are the ones YouTube generates, and a metadata refresh never replaces a human track with them.
 - **Original-language captions (`<lang>-orig`)**: The machine captions of the audio a video was recorded in, as yt-dlp lists them next to the plain `<lang>`. For a video YouTube dubs automatically the plain entry can hold a translation from a dubbed audio track instead. Every job asks yt-dlp for both, and `server/src/services/originalSubtitles.ts` keeps one file per language under the plain name `<stem>.<lang>.vtt`. A sidecar repair removes only an `-orig` file it wrote itself, so one already in the archive stays.
-- **Library watch, reconcile, backstop**: The library watch (`server/src/services/libraryWatch.ts`) notices folders that appear or go away. A reconcile is the re-read of the library folders from disk that follows (`reconcileLibrary`; unrelated to `POST /api/folder/archive/reconcile`, which repairs `archive.txt`), and the backstop runs one at least once a minute (`LIBRARY_WATCH_BACKSTOP_MS`) for the events a platform drops.
+- **Library watch, reconcile, backstop**: The library watch (`server/src/services/libraryWatch.ts`) notices folders that appear or go away. A reconcile is the re-read of the library folders from disk that follows (`reconcileLibrary` in `server/src/services/libraryState.ts`; unrelated to `POST /api/folder/archive/reconcile`, which repairs `archive.txt`), and the backstop runs one at least once a minute (`LIBRARY_WATCH_BACKSTOP_MS`) for the events a platform drops.
 
 ### Download queue
 

@@ -29,7 +29,7 @@ Skip it only for pure config, docs or static content changes.
 | --- | --- | --- |
 | Server (vitest) | `cd server && pnpm run test` | `cd server && pnpm run test -t "pattern"` |
 | Client (vitest) | `cd client && pnpm run test:run` | `cd client && pnpm run test:run -t "pattern"` |
-| Extension (vitest) | `cd chrome-extension && pnpm run test` | `cd chrome-extension && pnpm run test:run -t "pattern"` |
+| Extension (vitest) | `cd chrome-extension && pnpm run test` | `cd chrome-extension && pnpm run test -t "pattern"` |
 | Client integration | `pnpm run test:integration` | `pnpm run test:integration -t "pattern"` |
 | Browser e2e | `cd client && pnpm run test:e2e` | Playwright, mocked API |
 

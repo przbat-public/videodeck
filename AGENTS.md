@@ -24,8 +24,8 @@ Run everything from the repo root unless noted:
 ```bash
 pnpm run install:ci          # frozen install of the whole workspace (CI/local reset)
 pnpm run dev                 # server :3001 + client :3000
-pnpm run lint                # biome check + hardcoded-Polish scan + tsconfig strictness check
-pnpm run lint:types          # eslint --max-warnings 0 (type-aware & React/Playwright rules)
+pnpm run lint                # biome check + hardcoded-Polish scan + test hygiene scan + tsconfig strictness check
+pnpm run lint:types          # eslint --max-warnings 0 (TypeScript, React, Playwright and CSS Baseline rules)
 pnpm run lint:scripts        # tsc --noEmit over scripts/ (checkJs)
 pnpm run test:scripts        # node --test for repository-invariant scripts
 pnpm run knip                # unused files/deps
@@ -33,7 +33,8 @@ pnpm run lint:deps           # dependency-cruiser architecture rules
 pnpm run typecheck           # server + client + extension (+ client tests tsconfig)
 pnpm run test                # all unit tests
 pnpm run test:integration    # client integration: real <App /> against the real backend, in-process
-cd client && pnpm run test:e2e  # Playwright (mocked API — the thin browser layer)
+cd client && pnpm run test:e2e  # Playwright (mocked API, the thin browser layer)
+```
 
 Full verification one-liner:
 
@@ -57,8 +58,9 @@ the client e2e suite, in that order.)
   `chrome-extension/src/**`, `server/src/utils/logger.ts` and
   `client/src/utils/logError.ts`.
 - **ESLint** stays only for what Biome cannot do: `@typescript-eslint`,
-  react-hooks, react-refresh and Playwright rules (`lint:types`), with
-  `eslint-config-biome` last so the two linters never fight.
+  `@eslint-react`, react-hooks, react-refresh, Playwright and the CSS rules
+  of `@eslint/css` (`lint:types`), with `eslint-config-biome` last so the
+  two linters never fight.
 - **pnpm** (workspaces) manages dependencies; `allowBuilds` in `pnpm-workspace.yaml`
   whitelists the packages allowed to run postinstall scripts.
 
@@ -159,7 +161,7 @@ Four working principles sit underneath the checklist:
 
 ## i18n rules
 
-- Assert by **key** (`t('playlist.add')`), never by Polish literals.
+- Assert by **key** (`t('queue.pause')`), never by Polish literals.
 - No hardcoded Polish strings in `client/src` or `chrome-extension/src`;
   `scripts/check-hardcoded-polish.mjs` (part of `pnpm run lint`) fails the
   build on them. The `polish-ok` file marker is the deliberate escape hatch.
@@ -254,8 +256,8 @@ flowchart LR
   stylesheet-driven styles in Playwright (`client/e2e/`).
 - **Major-version holds**: Dependabot ignores semver-major bumps of the type
   and compiler toolchain, naming `typescript` and `@types/node` today. Both
-  waits are deliberate: a TypeScript major breaks the type-aware lint
-  toolchain until `typescript-eslint` moves with it, and an `@types/node` major
+  waits are deliberate: a TypeScript major breaks the ESLint toolchain
+  until `typescript-eslint` moves with it, and an `@types/node` major
   has to follow a Node runtime bump (`.nvmrc`), not lead it. Do those upgrades
   by hand, together, as one change.
 - **vitest and jest-dom majors move together**: jest-dom adds its matchers to

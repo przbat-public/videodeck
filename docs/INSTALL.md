@@ -5,6 +5,15 @@ removable-drive folder patterns, production builds and type checking. The
 README's quickstart covers the happy path in three commands; come here for
 the rest.
 
+## Prerequisites
+
+- Node.js 24 (`.nvmrc`; 24.22.3 is the pinned release) and pnpm 12.4.2,
+  which `corepack enable` provides from `packageManager`
+- Docker, Homebrew or a manual install for Elasticsearch (step 2 below)
+- yt-dlp and ffmpeg on `PATH` for downloads (yt-dlp merges the video and
+  audio streams with ffmpeg); deno for YouTube's JavaScript challenges, see
+  the notes below
+
 ## Setup
 
 1. Install dependencies for the whole pnpm workspace (backend, frontend,
@@ -138,20 +147,32 @@ Optional variables:
 ```
 DOWNLOAD_CONCURRENCY=2      # max. number of parallel yt-dlp downloads (default 2, at most one per folder)
 UPDATE_CONCURRENCY=2        # max. number of parallel metadata updates (default 2, no per-folder limit)
-DOWNLOAD_MAX_ATTEMPTS=3     # how many times to retry a failed yt-dlp (30 s backoff; YouTube 429 etc.)
+DOWNLOAD_MAX_ATTEMPTS=3     # yt-dlp runs per job, the first one included (default 3); each retry waits a random delay of up to 30 s times 2^attempt (YouTube 429 etc.), and a failure waiting cannot fix (private, removed, members-only, geo-blocked, age gate, bot wall, full disk) is not retried
 LOG_LEVEL=info              # log level: info (default), warn, error, silent
 OPENAI_API_KEY=sk-REPLACE-ME  # key for AI summaries, each made only when someone asks for it (POST /api/videos/:id/summary)
 DEEPSEEK_API_KEY=sk-REPLACE-ME  # the same summaries on DeepSeek; with both keys set this one wins
 SUMMARY_PROVIDER=deepseek   # pin the provider: openai or deepseek (default: whichever key is present)
 DEEPSEEK_MODEL=deepseek-v4-pro:high  # model and reasoning effort as `name` or `name:effort` (default deepseek-flash)
 DEEPSEEK_BASE_URL=https://api.deepseek.com  # DeepSeek endpoint (only for a gateway or a test)
-HOST=127.0.0.1              # server bind address (defaults to loopback)
+HOST=127.0.0.1              # server bind address (defaults to loopback); any other address refuses to start without API_TOKEN or REQUIRE_API_TOKEN=true
 API_TOKEN=secret            # bearer token protecting /api (see the Security section in the README)
 CORS_ORIGINS=http://localhost:8080  # extra same-site browser origins (another port or subdomain), comma-separated; a request whose Sec-Fetch-Site header says cross-site is refused even when listed
 ALLOWED_HOSTS=nas.local,192.168.0.10  # extra host names or IP addresses allowed in the Host header (needed with HOST=0.0.0.0); over plain HTTP, where browsers send no Sec-Fetch-Site header, a browser Origin on these hosts is trusted too, on any port
 EXTENSION_ORIGINS=chrome-extension://abcdefghijklmnop  # exact extension id the server trusts (without it: any chrome-extension://); an outdated id, left over after the extension got a new one, locks the extension out over plain HTTP
 RATE_LIMIT_MAX=2000         # HTTP request limit per time window per client IP address (default 2000; a file read, such as a thumbnail, a video or a subtitle, does not count when it names its folder and passes the origin and token checks)
 RATE_LIMIT_WINDOW_MS=600000 # rate-limit window length in ms (default 10 minutes)
+PORT=3001                   # server port (default 3001)
+REQUIRE_API_TOKEN=true      # refuse open mode: without API_TOKEN every /api request answers 401
+TRUST_PROXY=1               # proxies in front of the server trusted for the client IP: a hop count, false, loopback or a subnet (default: none; a bare true is refused at startup)
+OPENAI_BASE_URL=https://api.openai.com/v1  # OpenAI endpoint (only for a gateway or a test)
+YTDLP_PATH=/usr/local/bin/yt-dlp  # yt-dlp binary (default: yt-dlp on PATH); a value with a slash is resolved against server/
+QUEUE_STATE_FILE=.queue-state.json  # where the download queue keeps its jobs across restarts (default: .queue-state.json in server/)
+```
+
+4. Start the app:
+
+```bash
+pnpm run dev    # server on http://localhost:3001, UI on http://localhost:3000
 ```
 
 **Note:**
@@ -200,6 +221,6 @@ Chrome.
 ```bash
 pnpm run typecheck                        # all three projects
 cd server && pnpm run typecheck           # tsconfig.json (code + tests)
-cd client && pnpm run typecheck           # tsconfig.json + tsconfig.node.json (vite.config.ts)
-cd chrome-extension && pnpm run typecheck # src/ + shared/api.ts (shared contract)
+cd client && pnpm run typecheck           # tsconfig.json + tsconfig.node.json (vite.config.ts) + src/__tests__/tsconfig.json
+cd chrome-extension && pnpm run typecheck # src/ + shared/ (the shared contract)
 ```

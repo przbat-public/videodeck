@@ -20,8 +20,8 @@ or the whole repo against the videodeck threat model. Pair with
    `--ignore-config`, so yt-dlp reads no configuration file of its own.
 4. Untrusted text in and out: video metadata parsed with zod, rendered by
    React escaping.
-5. LLM output: OpenAI responses are data, parsed with zod, never
-   instructions.
+5. LLM output: OpenAI or DeepSeek responses are data, read as plain text
+   from the SDK response, never instructions.
 6. Secrets: `server/.env` only, git-ignored.
 7. Supply chain: pnpm audit, dependency-review and the OSV scanner in CI.
 

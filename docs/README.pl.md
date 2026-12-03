@@ -1,6 +1,6 @@
 # Video Search App
 
-Aplikacja webowa do wyszukiwania i oglądania filmów z YouTube pobranych
+Samodzielnie hostowana aplikacja webowa do wyszukiwania i oglądania filmów z YouTube pobranych
 przez yt-dlp. Tytuły, opisy, komentarze i transkrypty napisów trafiają do
 indeksu Elasticsearch; odtwarzacz w przeglądarce obsługuje napisy w wielu
 językach; serwerowa kolejka steruje yt-dlp per kanał. Rozszerzenie Chrome
@@ -28,14 +28,16 @@ dodaje filmy do kolejki wprost z YouTube.
   dacie, wyświetleniach lub polubieniach, wyniki stronicowane
 - **Odtwarzacz wideo** - odtwarzanie w HTML5 z napisami z pobranych plików
   `.vtt`
-- **Szczegóły** - tytuł, opis, statystyki, kanał i drzewo komentarzy
-  z zagnieżdżonymi odpowiedziami
+- **Szczegóły** - tytuł, opis, statystyki, kanał, streszczenie AI robione
+  po kliknięciu „Wygeneruj streszczenie" i drzewo komentarzy z zagnieżdżonymi
+  odpowiedziami
 - **Filtry** - kategoria (per kanał, z `config.json`) i kanał; cały stan
   wyszukiwania siedzi w URL, więc linki można udostępniać
 - **Odświeżanie cache** - reindeks z dysku bez przestoju (przełączanie
   aliasów), z trybem „tylko brakujące" dla świeżo podłączonych dysków
-- **Kolejka pobierania** - zadania download i update, współbieżność per
-  folder, pauza, anulowanie, postęp na żywo
+- **Kolejka pobierania** - zadania download, update i repair, równoległe
+  pobieranie z najwyżej jednym pobieraniem na folder, pauza, anulowanie,
+  postęp na żywo
 - **Rozszerzenie Chrome** - dodawanie filmów z YouTube z postępem SSE
   i licznikiem na ikonie ([chrome-extension/README.md](../chrome-extension/README.md))
 - **Responsywność + ciemny motyw** - od telefonu po desktop, motyw
@@ -99,8 +101,10 @@ dodaje filmy do kolejki wprost z YouTube.
 ## Wymagania
 
 - Node.js 24.22.3 albo nowsza wersja z linii 24 (corepack dostarcza pnpm 12.4.2, przypięty w `packageManager`)
-- Elasticsearch 8.x lub 9.x (lokalnie lub zdalnie)
+- Elasticsearch 9.x (lokalnie lub zdalnie)
 - Chrome 102+ (tylko dla rozszerzenia Chrome, zob. [chrome-extension/README.md](../chrome-extension/README.md))
+- yt-dlp z ffmpeg oraz deno do zadań JavaScript, które stawia YouTube (tylko
+  do pobierania; szczegóły w [docs/INSTALL.md](INSTALL.md))
 
 ## Konfiguracja
 
@@ -131,15 +135,14 @@ bezpieczeństwa opisuje sekcja Bezpieczeństwo poniżej.
 | [docs/API.md](API.md)                            | endpointy HTTP, model indeksowania, formaty na dysku, `config.json`  |
 | [docs/DEVELOPMENT.md](DEVELOPMENT.md)            | linting, testy, pokrycie, typowanie, struktura projektu, słowniczek pojęć |
 | [docs/architecture/](architecture/)              | typowane diagramy architektury runtime                                |
-| [DESIGN.md](../DESIGN.md)                        | kontrakt designu UI (tokeny, komponenty, dostępność)                 |
+| [DESIGN.md](../DESIGN.md)                        | kontrakt designu UI; statyczna strona startowa zbudowana z tych samych tokenów leży w [docs/landing/index.html](landing/index.html) |
 | [../README.md](../README.md)                     | ten plik po angielsku                                                |
 | [CONTRIBUTING.md](../CONTRIBUTING.md)            | workflow, bramki jakości, konwencje                                   |
 | [SECURITY.md](../SECURITY.md)                    | zgłaszanie podatności i zakres                                        |
 | [CHANGELOG.md](../CHANGELOG.md), [RELEASING.md](../RELEASING.md) | co się zmieniło, jak robimy wydania          |
 | [chrome-extension/README.md](../chrome-extension/README.md) | rozszerzenie Chrome                                      |
 
-Część dokumentów (API, DEVELOPMENT, DEPLOYMENT, architektura) jest
-prowadzona po angielsku.
+Wszystkie pozostałe dokumenty z tej tabeli są prowadzone po angielsku.
 
 ## Rozwój
 
@@ -169,7 +172,7 @@ HTML zgadza się ze świeżym renderem, więc mapa nie może się rozjechać ze
   i `en.json` — wszystkie stringi UI (strony, komponenty, tosty, postęp
   reindeksu, statusy zadań) idą przez `t()` z typowanymi kluczami (literówka
   w kluczu to błąd TypeScript). Polski jest językiem domyślnym i zapasowym;
-  przełącznik PL/EN w prawym górnym rogu zapisuje wybór w localStorage.
+  sekcja Język w menu zębatki w górnym pasku zapisuje wybór w localStorage.
   Liczba mnoga korzysta z reguł i18next (pl: 1 film / 2 filmy / 5 filmów).
 - **Rozszerzenie Chrome** (`chrome-extension/_locales/{pl,en}/messages.json`):
   natywne `chrome.i18n` — `default_locale: "pl"` w manifeście,

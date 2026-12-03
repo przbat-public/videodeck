@@ -20,8 +20,9 @@ rules and the copy rules. This skill turns that contract into a checklist.
 ## Checklist
 
 1. **Tokens only.** Every color comes from `client/src/index.css`. A
-   hardcoded hex or `white`/`black` outside the allowed surfaces (header
-   gradient, video player, white text on semantic buttons) is a violation.
+   hardcoded hex or `white`/`black` outside the allowed surfaces (the video
+   player and the thumbnail frame in black, white text on semantic
+   buttons) is a violation.
    A color that differs between themes is one token written as
    `light-dark(<light>, <dark>)`, plus a `DESIGN.md` update for a new token.
 2. **Both themes.** The change must read well under the OS preference and
@@ -30,11 +31,14 @@ rules and the copy rules. This skill turns that contract into a checklist.
    `color-scheme` alone, so a token never has a second copy to drift from.
    Never add a light-only background or a dark-only text color.
 3. **Primitives first.** Buttons use `ui/Button` variants, selects use
-   `ui/Select`, errors use `ui/ErrorMessage`, spinners use `ui/Loading`,
-   checkboxes use `ui/Checkbox`. Do not build a new ad-hoc button or
-   spinner.
-4. **Spacing rhythm.** Use the 0.25/0.5/1/2rem scale; 1rem between
-   controls; cards get `--radius-card` and `--shadow-card`.
+   `ui/Select`, menus use `ui/Menu`, tooltips use `ui/Tooltip` (never a
+   native `title`), dialogs use `ui/Modal`, errors use `ui/ErrorMessage`,
+   spinners use `ui/Loading`, checkboxes use `ui/Checkbox`. Do not build a
+   new ad-hoc button, menu, dialog or spinner.
+4. **Spacing rhythm.** Use the 0.25/0.35/0.5/0.75/1/1.5rem gap scale from
+   DESIGN.md section 5; cards get `--radius-card` and no shadow, and only
+   the framing panels (search bar, detail sections, queue controls) get
+   `--shadow-card`.
 5. **Accessibility.** WCAG 2.1 AA is the bar. Every input gets an
    accessible name. Focus stays visible (`:focus-visible`). Text contrast
    at least 4.5:1, including white text on `--color-primary`. Error
@@ -95,7 +99,7 @@ total them out of 20:
 | Dimension | What a 4 means |
 | --- | --- |
 | Tokens & themes | every color is a token, both themes hold, DESIGN.md updated |
-| Hierarchy & spacing | one clear main path per screen, rhythm on the 0.25/0.5/1/2rem scale |
+| Hierarchy & spacing | one clear main path per screen, rhythm on the DESIGN.md section 5 gap scale |
 | Primitives & structure | ui/ primitives only, state placed where the rules say |
 | Accessibility | the WCAG 2.1 AA checklist items pass for the touched surface |
 | Copy & i18n | keys in both catalogs, imperative labels, no exclamation marks |
