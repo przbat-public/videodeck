@@ -77,7 +77,8 @@ the extension when one of them is missing.
 
    - **API token (optional):** fill in only when the server has `API_TOKEN`
      set, provide the same value (sent as `Authorization: Bearer`). The
-     extension saves a token only with an `https://` Server URL.
+     extension saves a token with an `https://` Server URL, or with an
+     `http://` one on this machine (`localhost`, `127.0.0.1`, `[::1]`).
 
 3. **Test the connection:**
    - Click **"Test connection"**
@@ -135,7 +136,7 @@ the extension when one of them is missing.
 - Check whether the server is running
 - Check whether the server URL is correct
 - "Missing or invalid API token": set the server's `API_TOKEN` in the
-  extension options (with an `https://` Server URL)
+  extension options (with an `https://` Server URL, or `http://localhost`)
 - "Requests from this extension are not allowed": add this extension's
   `chrome-extension://<id>` origin to the server's `EXTENSION_ORIGINS`
 - Check whether `folderPath` is in the server's `VIDEOS_FOLDER_PATH`

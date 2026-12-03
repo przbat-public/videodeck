@@ -34,8 +34,9 @@ the refresh icon next to the extension in `chrome://extensions/`.
      the container, such as `/videos/<channel>`
    - **API token** (optional): the server's `API_TOKEN` value, sent as
      `Authorization: Bearer ...`; fill in only when the server has a token set.
-     The options page saves a token only with an `https://` Server URL, so it
-     never travels in clear text
+     The options page saves a token only with an `https://` Server URL or a
+     loopback one (`localhost`, `127.0.0.1`, `[::1]`), so it never crosses
+     the network in clear text
 3. Click "Test connection" to check whether the server responds
 4. Click "Save" to store the settings
 
