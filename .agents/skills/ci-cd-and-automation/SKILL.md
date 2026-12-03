@@ -20,7 +20,7 @@ the supply-chain and security jobs.
 | Check | What it proves |
 | --- | --- |
 | Format check | biome format has nothing to fix |
-| Lint | biome check, hardcoded-Polish scan, tsconfig strictness pin |
+| Lint | biome check, hardcoded-Polish scan, test hygiene scan, tsconfig strictness pin, ESLint, scripts typecheck and tests, knip, dependency-cruiser, humanizer prose gate |
 | Typecheck | strict TS in server, client and extension (integration config included) |
 | Unit tests (server) | vitest, deep server integration included |
 | Unit tests (client) | vitest, the full client unit suite |
@@ -34,7 +34,8 @@ the supply-chain and security jobs.
 | Docker images | the server and client images build, start and pass a smoke test: a few real requests against each running container |
 | pnpm audit (moderate+) | dependency vulnerabilities |
 | CI ok | every job above passed, or skipped for a documentation-only change |
-| dependency-review, Analyze, CodeQL | supply chain and static security |
+| dependency-review, Analyze (javascript-typescript) | supply chain and static security: dependency-review fails a PR that adds a dependency with a moderate or worse advisory, and Analyze is the CodeQL scan; the ruleset requires both by name |
+| OSV Scanner | known vulnerabilities in the lockfiles: weekly and on main, and on a PR that changes `pnpm-lock.yaml`, where it reports new findings without blocking |
 
 How these checks decide whether a pull request can merge:
 

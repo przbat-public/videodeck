@@ -49,8 +49,8 @@ render check.
 - English labels, no em dashes, humanizer-clean prose in titles and
   cards.
 - A change that moves package boundaries or adds a service updates the
-  architecture JSON in the same PR (see `code-review-and-quality` for the
-  delta step).
+  architecture JSON in the same PR (see the Architecture delta section of
+  `.agents/personas/code-reviewer.md` for the delta step).
 - The five diagram types live in `schemas/`; read one matching example in
   `examples/` for field shape, never for facts.
 

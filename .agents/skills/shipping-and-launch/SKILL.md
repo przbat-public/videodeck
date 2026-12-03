@@ -19,7 +19,8 @@ rollback path.
 
 1. Full gate one-liner green on `main`; CI green on `main`.
 2. Bump the version in all six `package.json` files (root, `server/`,
-   `client/`, `chrome-extension/`, `shared/`, `test-infra/`), in lockstep.
+   `client/`, `chrome-extension/`, `shared/`, `test-infra/`) and in
+   `chrome-extension/manifest.json`, in lockstep.
 3. Move `## [Unreleased]` in `CHANGELOG.md` to a dated release entry.
 4. Tag and release:
    `git tag vX.Y.Z && git push origin vX.Y.Z`, then
@@ -42,7 +43,8 @@ docs breaks operator upgrades.
 - Operators roll back by checking out the previous tag and rebuilding the
   stack (`docker compose up -d --build`); the repository builds both images
   from context and publishes none, so there is no image tag to redeploy. The
-  queue state file (`server/.queue-state.json`) and the ES indices must
+  queue state file (`/app/state/.queue-state.json` in the `queue-state`
+  volume, `server/.queue-state.json` in a local dev run) and the ES indices must
   survive a version hop. Do not ship a change that rewrites those formats
   without a migration story or an explicit "reindex required" note.
 - A bad release gets a revert PR on `main` and a new patch tag; do not

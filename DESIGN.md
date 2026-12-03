@@ -11,8 +11,8 @@ yt-dlp. The interface is quiet and functional: a light gray workspace,
 white cards, one indigo accent, nothing decorative. Polish is the home
 language; the UI ships pl and en catalogs with full parity.
 
-Personality: precise, compact, dark-mode native. No gradients beyond the
-header, no emoji decoration, no marketing voice.
+Personality: precise, compact, dark-mode native. No gradients, no emoji
+decoration, no marketing voice.
 
 ## 2. Palette
 
@@ -67,8 +67,8 @@ Rules:
   elevations, and a shadow tinted by the control it sits under mixes the color
   from that token (`color-mix(in srgb, var(--color-info) 30%, transparent)` on
   the download button). No `box-shadow` spells a color out.
-- The header gradient (`--color-primary` to `#764ba2`) is the one allowed
-  decorative surface; the video player is the one allowed black surface.
+- Nothing is decorative. The video player and the 16:9 thumbnail frame
+  behind a card's image are the two allowed black surfaces.
 
 ## 3. Dark theme
 
@@ -89,13 +89,14 @@ tokens, never theme hacks.
 
 System stack, no webfonts: `-apple-system, BlinkMacSystemFont, Segoe UI,
 Roboto, Oxygen, Ubuntu, Cantarell, Fira Sans, Droid Sans, Helvetica Neue,
-sans-serif`. Sizes stay in the 0.8-2rem range: 0.8rem metadata, 0.9rem
+sans-serif`. Sizes stay in the 0.75-2rem range: 0.75rem menu section labels, 0.78rem badges, 0.8rem metadata, 0.9rem
 labels, 1rem body, 1.1-1.2rem titles, 1.5rem section headings, and the
 console heading at `clamp(1.4rem, 1rem + 1.4vw, 2rem)`, which is the largest
 text in the app. The top bar carries no wordmark, only the brand icon, so
 nothing there scales with the viewport. Weights: 500
-for muted labels, 600-700 for headings and buttons. Nothing italic, nothing
-uppercase beyond the PL/EN language buttons.
+for muted labels, 600-700 for headings and buttons. Nothing italic.
+Uppercase is kept for small labels: the channel console's column headers
+and the section labels in the Select and Menu dropdowns.
 
 ## 5. Layout and spacing
 
@@ -109,18 +110,20 @@ uppercase beyond the PL/EN language buttons.
   controls) do carry `--shadow-card`, and the two floating menus and the modal
   dialog share `--shadow-popover`; both tokens from section 2 and both deeper in
   dark mode.
-- Gaps are 0.25/0.5/1/2rem. 1rem is the default rhythm between controls.
+- Gaps come from 0.25/0.35/0.5/0.75/1/1.5rem. 0.75rem is the usual gap
+  between controls, 1rem separates groups, and the result grid uses 1.5rem.
 - Controls are compact: 0.75rem vertical padding on inputs and buttons,
   0.3-0.55rem on small buttons.
-- Lists use 58px rows; a running queue job grows to 84px for the progress
-  bar, and an error log expands a row to 220px.
+- Rows in the channel's video list start from a 58px estimate and take
+  their measured height, so a long title, a running job's progress bar or
+  an error log grows its row instead of overlapping the next one.
 
 ## 6. Components
 
 Eight shared primitives in `client/src/components/ui/`:
 
-- **Button** — variants: default (border, surface), `primary` (accent,
-  white text), `danger`. Sizes: default and `small`. Disabled state at 60%
+- **Button**: variants `neutral`, the default (border, surface), `primary`
+  (accent, white text), `success` and `danger`. Sizes: default and `small`. Disabled state at 60%
   opacity. Always a real `<button>`. Forwards a `ref`, so Radix `asChild`
   triggers (like the tooltip) can wrap it.
 - **Select** — Radix-based combobox styled like the inputs; used for sort,
@@ -257,8 +260,11 @@ Data tables (the channel console on `/download`) follow one shape:
   `aria-label`; the row itself carries no action button beyond the expand
   toggle. Buttons per row are what made the old stacked sections unreadable,
   and one menu keeps the keyboard order short. The entries keep a fixed
-  order: the two updates, then the download, and a channel without a
-  `list.json` gets the playlist entry instead of the three.
+  order: the playlist fetch first (Download playlist, or Update playlist
+  once `list.json` exists), then the two updates and the download, which
+  appear only once `list.json` exists, then the repairs (missing files,
+  comments, the archive), then cancel, the config form and the search link.
+  A collection has no playlist entry and no download.
 - A cell that carries several numbers stacks them, one plain line each: the
   total first, then what needs doing in the warning colour. A pill per number
   made the column a row of chips that wrapped unpredictably.
@@ -353,9 +359,11 @@ work.
 
 - Every screen reflows at 360px without horizontal scrolling. Content
   stacks into one column before it shrinks, and grids use a
-  `minmax(240px, 1fr)` floor or `1fr`.
+  `minmax(300px, 1fr)` floor or `1fr`.
 - Touch targets are at least 44x44px wherever a pointer can hit them.
-- Text inputs keep a 16px font size so iOS never auto-zooms on focus.
+- Text inputs keep a 16px font size so iOS never auto-zooms on focus. The
+  config form's inputs (`.config-input`, 0.95rem) do not meet it yet and
+  are the open exception.
 - No affordance depends on hover alone. Anything revealed on `:hover`
   also reveals on `:focus-visible`, or the affordance is decorative.
 - Fluid type sizes use `clamp()` between the 360px and 1400px bounds.

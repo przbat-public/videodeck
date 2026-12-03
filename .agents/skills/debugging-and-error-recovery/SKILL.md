@@ -11,7 +11,7 @@ user-invocable: true
 ## Overview
 
 Debugging follows six steps, always in order: reproduce, localize,
-reduce, fix the root cause, guard against recurrence. Guessing and
+reduce, fix the root cause, guard against recurrence, verify end to end. Guessing and
 patch-hunting produce regressions; this loop produces fixes with proof.
 
 ## The stop-the-line rule
@@ -27,9 +27,9 @@ alone, report the concrete failure and stop; do not paper over it.
 Get the failure to happen on demand:
 
 - Failing test: run it focused, then in isolation.
-  - `cd server && pnpm run test -- -t "pattern"`
-  - `cd client && pnpm run test:run -- -t "pattern"`
-  - `cd chrome-extension && pnpm run test:run -- -t "pattern"`
+  - `cd server && pnpm run test -t "pattern"`
+  - `cd client && pnpm run test:run -t "pattern"`
+  - `cd chrome-extension && pnpm run test -t "pattern"`
 - UI misbehavior: reproduce in `cd client && pnpm run test:e2e` or a manual
   run of the dev servers (`pnpm run dev`).
 - Server behavior: drive the route with the failing request and read the

@@ -20,8 +20,8 @@ The repo already ships icons in `icons/` (`icon16.png`, `icon48.png`,
 - Option B: create your own 16x16, 48x48 and 128x128 PNGs in any graphics
   editor and save them to `chrome-extension/icons/`.
 
-If you remove the icons, Chrome falls back to a default icon. The extension
-keeps working.
+Keep the three files: `manifest.json` names them, and Chrome refuses to load
+the extension when one of them is missing.
 
 ## Step 2: Install the extension
 
@@ -65,14 +65,19 @@ keeps working.
    - **Server URL:** the video-search-app server URL
      - Example: `http://localhost:3001`
      - Make sure the server is running!
+     - For a host other than `localhost` or `127.0.0.1`, "Save" asks Chrome
+       for permission to reach it. Allow it, or downloads will not work.
 
    - **Folder path:** the folder videos should be saved to
      - Example: `/Users/<user>/Videos/youtube`
-     - **IMPORTANT:** this path must be listed in the server's
-       `VIDEOS_FOLDER_PATH` environment variable!
+     - **IMPORTANT:** the server must know this path: an entry of its
+       `VIDEOS_FOLDER_PATH`, or a channel folder one of its patterns
+       matches. For the Docker stack, give the path inside the container
+       (for example `/videos/<channel>`).
 
    - **API token (optional):** fill in only when the server has `API_TOKEN`
-     set, provide the same value (sent as `Authorization: Bearer`).
+     set, provide the same value (sent as `Authorization: Bearer`). The
+     extension saves a token only with an `https://` Server URL.
 
 3. **Test the connection:**
    - Click **"Test connection"**
@@ -80,7 +85,9 @@ keeps working.
    - On failure check:
      - whether the server is running
      - whether the URL is correct
-     - whether the server has CORS enabled
+     - whether `EXTENSION_ORIGINS`, when the server sets it, lists this
+       extension's `chrome-extension://<id>` origin
+     - "HTTP error: 503" means the server runs but Elasticsearch is down
 
 4. **Save the settings:**
    - Click **"Save"**
@@ -89,7 +96,7 @@ keeps working.
 ## Step 4: Use the extension
 
 1. **Open a page with a video:**
-   - Go to YouTube or another page with a video
+   - Go to a YouTube video page
    - Example: `https://www.youtube.com/watch?v=VIDEO_ID`
    - Shorts pages and `https://youtu.be/VIDEO_ID` links work the same way
 
@@ -127,7 +134,10 @@ keeps working.
 
 - Check whether the server is running
 - Check whether the server URL is correct
-- Check whether the server has CORS enabled (it uses `cors()`)
+- "Missing or invalid API token": set the server's `API_TOKEN` in the
+  extension options (with an `https://` Server URL)
+- "Requests from this extension are not allowed": add this extension's
+  `chrome-extension://<id>` origin to the server's `EXTENSION_ORIGINS`
 - Check whether `folderPath` is in the server's `VIDEOS_FOLDER_PATH`
 
 ### Downloading does not work
@@ -142,4 +152,5 @@ keeps working.
   snapshot in `chrome.storage.session`, added in Chrome 102)
 - The video-search-app server must be running
 - The folder path must be in the server's `VIDEOS_FOLDER_PATH`
-- The server must have CORS enabled
+- If the server sets `EXTENSION_ORIGINS`, it must list this extension's
+  `chrome-extension://<id>` origin

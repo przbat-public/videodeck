@@ -19,7 +19,8 @@ tool, before and after.
 - Bundle size: `cd client && pnpm run build` output shows chunk sizes;
   regressions show up as chunk deltas in the PR.
 - Render review: static inspection of hooks and components for pointless
-  re-renders, missing memoization, unbounded lists.
+  re-renders and unbounded lists. React Compiler memoizes automatically, so
+  check that a slow component is compiled rather than adding `useMemo` by hand.
 
 Core Web Vitals targets (LCP under 2.5s, INP under 200ms, CLS under
 0.1) are guidance for the client, measured when the self-hosted
@@ -33,8 +34,8 @@ deployment makes a lab run possible.
    debounce (`useDebouncedValue`) is a finding.
 3. Images and media: thumbnails and posters use the downloaded files;
    no uncompressed multi-megabyte assets.
-4. Re-renders: `useMemo`/`useCallback` where lists re-render on
-   unrelated state.
+4. Re-renders: lists that re-render on unrelated state. React Compiler
+   memoizes automatically; a manual `useMemo`/`useCallback` is not the fix.
 5. Network: search endpoints paginate; the client never asks for the
    whole index at once.
 

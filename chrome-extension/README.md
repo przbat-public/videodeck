@@ -25,11 +25,17 @@ the refresh icon next to the extension in `chrome://extensions/`.
 
 1. Right-click the extension icon and choose "Options"
 2. Fill in:
-   - **Server URL**: the video-search-app server URL (e.g. `http://localhost:3001`)
-   - **Folder path**: the folder videos should be saved to (must be listed in
-     the server's `VIDEOS_FOLDER_PATH`)
+   - **Server URL**: the video-search-app server URL (e.g. `http://localhost:3001`).
+     For any host other than `localhost` or `127.0.0.1`, "Save" asks Chrome for
+     permission to reach it; the extension cannot download without it
+   - **Folder path**: the folder videos should be saved to, exactly as the
+     server sees it: an entry of its `VIDEOS_FOLDER_PATH`, or a channel folder
+     one of its patterns matches. For the Docker stack that is the path inside
+     the container, such as `/videos/<channel>`
    - **API token** (optional): the server's `API_TOKEN` value, sent as
-     `Authorization: Bearer ...`; fill in only when the server has a token set
+     `Authorization: Bearer ...`; fill in only when the server has a token set.
+     The options page saves a token only with an `https://` Server URL, so it
+     never travels in clear text
 3. Click "Test connection" to check whether the server responds
 4. Click "Save" to store the settings
 
@@ -42,13 +48,16 @@ the refresh icon next to the extension in `chrome://extensions/`.
 
 ## Features
 
-- Automatic video detection on the page (YouTube watch pages, Shorts,
-  `youtu.be` links, direct video links)
+- Automatic video detection on YouTube pages (watch pages, Shorts, live and
+  embed URLs, `youtu.be` links); the server accepts YouTube videos only
 - Downloads through `/api/folder/download-video` (the job runs in the
-  server-side queue; closing the popup does not stop the download)
+  server-side queue; closing the popup does not stop the download). A video
+  the folder already holds is not downloaded again: the server answers
+  "Already downloaded" at once
 - Real-time download progress (Server-Sent Events, SSE)
-- List of parallel downloads with cancel buttons in the popup and an active-
-  job counter on the extension icon
+- List of parallel downloads in the popup and an active-job counter on the
+  extension icon. Its cancel button stops following a download; the job keeps
+  running in the server queue, where the web UI can cancel it
 - Server URL and folder path configuration with a connection test
 
 ## Requirements
@@ -57,7 +66,9 @@ the refresh icon next to the extension in `chrome://extensions/`.
   active-download snapshot in `chrome.storage.session`, added in Chrome 102)
 - The video-search-app server must be running
 - The folder path must be in the server's `VIDEOS_FOLDER_PATH`
-- The server must be reachable from the browser (CORS configured)
+- The server must be reachable from the browser; if it sets
+  `EXTENSION_ORIGINS`, that list must hold this extension's
+  `chrome-extension://<id>` origin
 
 ## Development
 

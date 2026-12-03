@@ -15,8 +15,8 @@ Pre-commit and pre-merge checks for any change. Pair with
   no file and fetches no code, and only with a test that tries the attack
   the flag could let back in. Never `--js-runtimes`, which lets yt-dlp solve
   YouTube's JavaScript challenges in a runtime other than the sandboxed
-  deno, or `--remote-components`, which downloads the solver code from npm
-  or GitHub
+  deno, `--remote-components`, which downloads the solver code from npm
+  or GitHub, or `--plugin-dirs`, which loads Python plugin code from a folder
 
 ## Input and boundaries
 
@@ -24,7 +24,7 @@ Pre-commit and pre-merge checks for any change. Pair with
 - [ ] Folder paths validated against the allowed list before any file or
   queue operation (`requireAllowedFolder` in `server/src/routes/folder/guards.ts`)
 - [ ] Channel URLs validated as YouTube URLs before yt-dlp runs
-- [ ] LLM output parsed with zod before use
+- [ ] LLM output treated as plain text: read defensively from the SDK response, never run, rendered or used as configuration
 
 ## Auth and headers
 

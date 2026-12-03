@@ -26,6 +26,8 @@ shares.
 | Reviewing or merging | `code-review-and-quality` |
 | Routes, config, yt-dlp args, dependencies | `security-and-hardening` |
 | UI, CSS, user-visible text | `ui-design` (and `DESIGN.md`) |
+| Layout at phone, tablet or desktop width | `responsive-design` |
+| Architecture diagrams, package boundaries | `archify` |
 | Docs, PR text, prose | `humanizer` |
 | Commits, branches, PRs | `git-workflow-and-versioning` |
 | CI or build config | `ci-cd-and-automation` |
@@ -39,9 +41,9 @@ Every skill in this repo obeys the same standing rules from `AGENTS.md`:
 
 - English-only commits, PRs, docs and comments; Polish only through the
   i18n catalogs.
-- The full gate (`pnpm run verify`) runs green before a PR: format, lint,
-  lint:types, lint:scripts, test:scripts, knip, lint:deps, humanizer:gate,
-  typecheck, test, test:integration, e2e.
+- The full gate (`pnpm run verify`) runs green before a PR: format:check,
+  lint, lint:types, lint:scripts, test:scripts, knip, lint:deps,
+  humanizer:gate, typecheck, test:coverage, test:integration, e2e.
 - branch → PR → squash merge; main is protected.
 - The Definition of done: test written first, i18n parity, schemas
   updated, changelog entry, gate green.

@@ -2,7 +2,8 @@
 
 The compose stack bundles Elasticsearch, the API server and the static web
 client. The Chrome extension keeps running on the operator's machine and
-points at `http://<host>:3001`.
+talks to the server's port 3001 directly, over an HTTPS address when the
+API needs a token (see step 2).
 
 Who talks to whom in the stack (both ports are published on `127.0.0.1` only, see step 2):
 
@@ -41,8 +42,10 @@ flowchart LR
    volumes:
      - /path/to/videos:/videos
    ```
-   (`/path/to/videos` is your library root; the container path must match
-   `VIDEOS_FOLDER_PATH`.)
+   (`/path/to/videos` is your library root. The container path must match the
+   `VIDEOS_FOLDER_PATH=/videos` line in the server's `environment` list of
+   the same file. That line is written out in `docker-compose.yml`, so a
+   `VIDEOS_FOLDER_PATH` in `.env` has no effect.)
 
    **Removable drives: mount the parent, not the drive.** A bind mount is fixed
    when the container is created, so a path that points at one drive cannot see
@@ -53,9 +56,13 @@ flowchart LR
    volumes:
      - /Volumes:/volumes
    ```
+   ```yaml
+   environment:
+     - VIDEOS_FOLDER_PATH=/volumes/*/*
    ```
-   VIDEOS_FOLDER_PATH=/volumes/*/*
-   ```
+
+   (edit the existing `VIDEOS_FOLDER_PATH=/videos` line of the `server`
+   service in `docker-compose.yml`; the `.env` file does not set it)
 
    The container then sees every mount and unmount as it happens. Docker
    Desktop on macOS has to share the directory first (Settings, Resources,
@@ -71,7 +78,14 @@ flowchart LR
    `API_TOKEN` and adds the `Authorization` header to every `/api` request it
    proxies, so the web UI works without the browser ever holding the token.
    Configure the same token in the Chrome extension options: the extension
-   talks to the API directly.
+   talks to the API directly. Its options page refuses to save a token next
+   to a plain `http://` server URL, so the extension needs an HTTPS address
+   for port 3001, such as a reverse proxy that terminates TLS in front of
+   it (list that proxy's host name in `ALLOWED_HOSTS`). Without one, the
+   extension cannot store the token and every download it sends answers
+   401. In the extension's Folder path, give the path inside the server
+   container (`/videos/<channel>`, or `/volumes/<drive>/<channel>` with the
+   removable-drive mount), not the path on the host.
    That makes the `client` port as powerful as the token. Reaching it is
    enough to drive the whole API through the proxy: reindex the library,
    drain the download queue, rewrite a folder config. The shipped compose
@@ -90,7 +104,10 @@ flowchart LR
    `127.0.0.1` (ports 3000, 4173 and 5173), any Chrome extension (only the
    ids in `EXTENSION_ORIGINS` once that is set) and `CORS_ORIGINS`. Put
    `ALLOWED_HOSTS`, `EXTENSION_ORIGINS` and `CORS_ORIGINS` in the same
-   `.env`; the stack passes them to the server. A link or an image sends its
+   `.env`; the stack passes them to the server. Only the variables named in
+   the server's `environment` list of `docker-compose.yml` reach it. To set
+   another one, such as `LOG_LEVEL` or `DOWNLOAD_CONCURRENCY`, add a line
+   like `- LOG_LEVEL=${LOG_LEVEL:-}` to that list. A link or an image sends its
    GET without an `Origin`, so that GET reaches the token check. nginx adds
    the token to it. A summary GET only reads, though: only the POST that the
    video page sends makes a new summary.
@@ -123,6 +140,8 @@ flowchart LR
    - API: `http://<host>:3001` (`/health`, `/api/...`)
    - First searchable content appears after `POST /api/videos/refreshCache`
      (or the "Refresh index", pl: "Odśwież indeks", button on the status page).
+     Sent to port 3001 directly, it needs the token:
+     `curl -X POST -H "Authorization: Bearer $API_TOKEN" http://localhost:3001/api/videos/refreshCache`.
 
    AI summaries are optional. Put `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` in the
    same `.env` next to the compose file: the stack passes both, together with
@@ -133,7 +152,7 @@ flowchart LR
 ## Upgrades
 
 ```bash
-docker compose pull && docker compose up -d --build --wait
+git pull && docker compose up -d --build --wait
 ```
 
 After an upgrade, check the boot log for the warning "its index predates
@@ -175,8 +194,12 @@ that account. The server writes several files next to the videos:
 
 - `.videos-index.json`: the local download index
 - `archive.txt`: the dedup file that stops re-downloads
-- the video files themselves
-- `config.json` and `list.json`, when you edit a channel from the console
+- `.unavailable.json`: the videos that failed for a reason waiting cannot fix
+- the video files themselves, and `<name>.summary.txt` with
+  `<name>.summary.sha256` for each AI summary
+- `.videodeck-staging/`, where a metadata update stages its files
+- `config.json` when you edit a channel from the console, and `list.json`
+  when the channel's video list is fetched
 
 On a Linux host, the usual fix is one command:
 
@@ -266,5 +289,8 @@ backing up together with the videos:
 - `list.json`: the channel's video list
 - `archive.txt`: download dedup (losing it re-downloads re-titled re-uploads)
 - `.videos-index.json`: local download-status index (rebuildable)
+- `<name>.summary.txt` and `<name>.summary.sha256`: AI summaries and the
+  hash of the subtitle each was made from (making them again costs a
+  provider call each)
 
 Elasticsearch volumes can be discarded and rebuilt via a full reindex.

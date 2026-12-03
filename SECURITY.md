@@ -32,8 +32,9 @@ Out of scope:
 
 - Vulnerabilities in third-party software the app orchestrates (yt-dlp,
   ffmpeg, Elasticsearch, Node.js), report those upstream.
-- A misconfigured personal deployment (e.g. the server bound to a public
-  interface with `HOST=0.0.0.0` and no `API_TOKEN`), see the README's
+- A misconfigured personal deployment (e.g. the compose stack's `client`
+  port, which adds the token to every `/api` request, published beyond
+  loopback with nothing in front that authenticates), see the README's
   "Security" section.
 - Issues requiring physical access to the machine.
 

@@ -33,14 +33,14 @@ videos straight from YouTube.
   paginated results
 - **Video player** - HTML5 playback with subtitles from the downloaded `.vtt`
   files
-- **Details** - title, description, stats, channel and the comment tree with
-  nested replies
+- **Details** - title, description, stats, channel, an AI summary made when
+  you click "Generate summary", and the comment tree with nested replies
 - **Filters** - category (per channel, from `config.json`) and channel; the
   whole search state lives in the URL, so links are shareable
 - **Cache refresh** - reindex from disk without downtime (alias switching),
-  with an "only missing" mode for freshly attached drives
-- **Download queue** - download and update jobs, per-folder concurrency,
-  pause, cancel, live progress
+  with a "missing only" mode for freshly attached drives
+- **Download queue** - download, update and repair jobs, parallel downloads
+  with at most one per folder, pause, cancel, live progress
 - **Chrome extension** - enqueue from YouTube with SSE progress and a badge
   counter
 - **Responsive + dark mode** - works from phone to desktop, light/dark/system
@@ -104,8 +104,10 @@ videos straight from YouTube.
 ## Requirements
 
 - Node.js 24.22.3 or a later Node 24 release (corepack provides pnpm 12.4.2, pinned in `packageManager`)
-- Elasticsearch 8.x or 9.x (local or remote)
+- Elasticsearch 9.x (local or remote)
 - Chrome 102+ (only for the Chrome extension)
+- yt-dlp with ffmpeg, plus deno for YouTube's JavaScript challenges (only
+  for downloads; the installation reference has the details)
 
 ## Configuration
 
@@ -170,7 +172,7 @@ source.
   and `en.json` catalogs. All UI strings (pages, components, toasts, reindex
   progress, job statuses) go through `t()` with typed keys (a typo in a key
   is a TypeScript error). Polish is the default and fallback language;
-  the PL/EN switcher in the top-right corner saves the choice to localStorage.
+  the Language section of the gear menu in the top bar saves the choice to localStorage.
   Pluralization uses i18next rules (the Polish catalog has 1 film / 2 filmy / 5 filmów forms).
 - **Chrome extension** (`chrome-extension/_locales/{pl,en}/messages.json`):
   native `chrome.i18n`: `default_locale: "pl"` in the manifest,

@@ -40,17 +40,19 @@ enough:
 1. **One column before shrinking.** At 360px every page stacks into a
    single column. No fixed widths wider than the viewport; no horizontal
    scroll. Grids collapse with `grid-template-columns: 1fr` or a
-   `minmax(240px, 1fr)` floor.
+   `minmax(300px, 1fr)` floor.
 2. **Breakpoints.** Mobile-first, three breakpoints max (360/768/1024
    from section 11). Adding a breakpoint is a contract change.
 3. **Touch targets.** Every interactive element is at least 44x44px on
    touch. Compact 0.75rem controls from the desktop rhythm get more
    padding on small screens, never less.
 4. **Inputs do not zoom.** Text inputs keep `font-size: 1rem` (16px) so
-   iOS does not auto-zoom on focus.
+   iOS does not auto-zoom on focus. The config form's `.config-input`
+   (0.95rem) is the known offender.
 5. **Hover is never the only way.** Anything revealed on `:hover` also
    reveals on `:focus-visible`, or the affordance is decorative. The card
-   play overlay is the known offender.
+   play overlay shows the pattern: one rule pairs `.video-card:hover` with
+   `.video-card-link:focus-visible`.
 6. **Fluid type.** Sizes between 360px and 1400px use `clamp()`. Fixed
    per-breakpoint font sizes are the exception.
 7. **Media keeps its shape.** The player uses `aspect-ratio: 16/9`;

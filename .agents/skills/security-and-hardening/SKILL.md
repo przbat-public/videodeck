@@ -49,8 +49,9 @@ Name what the change trusts and what can reach it:
    refused once more right before yt-dlp starts. Every download, metadata
    update, repair and channel listing also adds `--ignore-config`, so
    yt-dlp reads no configuration file of its own. A flag joins the list only
-   if it runs no command, reads no file and fetches no code. `--js-runtimes`
-   and `--remote-components` stay out: yt-dlp solves YouTube's JavaScript
+   if it runs no command, reads no file and fetches no code. `--js-runtimes`,
+   `--remote-components` and `--plugin-dirs` stay out (the last loads Python
+   plugin code from a folder). yt-dlp solves YouTube's JavaScript
    challenges in deno, which it starts with no permissions, and that
    sandbox holds only while yt-dlp runs the deno and the solver scripts the
    image pins. The first flag would swap in another runtime, the second
@@ -59,9 +60,12 @@ Name what the change trusts and what can reach it:
    transcripts are attacker-influenced data, parsed with zod
    (`shared/schemas.ts`) and rendered by React, which escapes output. Any
    new `dangerouslySetInnerHTML` needs a written reason.
-5. **LLM output.** OpenAI responses are data, not instructions; parse them
-   with zod before use. Video text that reaches the prompt is treated as
-   prompt content, never as configuration.
+5. **LLM output.** Model responses (OpenAI or DeepSeek, through the OpenAI
+   SDK) are data, not instructions: the summary is the first choice's text,
+   read defensively (`completion.choices[0]?.message?.content` in
+   `server/src/services/summaryService.ts`) and stored as plain text, never
+   run or used as configuration. Video text that reaches the prompt is
+   treated as prompt content, never as configuration.
 
 How the server answers a request to `/api`: the Host check runs in
 `server/src/app.ts`, the rest in `server/src/routes/http.ts`. The trusted

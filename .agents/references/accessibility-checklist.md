@@ -51,7 +51,7 @@ item below is checkable in code or in the browser.
 ## Testing
 
 - [ ] Component tests assert by role and accessible name
-  (`getByRole('button', { name: 'search.submit' })`), not by class
+  (`getByRole('button', { name: 'search.clear' })`), not by class
 - [ ] Component tests assert rendered attributes and text, not styles: a
   component test loads none of the app's stylesheets into jsdom, and jsdom
   computes no layout, so contrast and focus rings need a real browser
