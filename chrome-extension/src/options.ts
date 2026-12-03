@@ -7,6 +7,9 @@ import type { PopupConfig } from './lib/messages';
  * chrome.storage.local and tests the connection to the server.
  */
 
+/** Host names that always mean this machine, as `URL.hostname` spells them. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 function showStatus(element: HTMLElement, type: 'info' | 'success' | 'error', message: string): void {
   element.className = `status ${type}`;
   element.textContent = message;
@@ -79,13 +82,15 @@ async function saveSettings(
     showStatus(status, 'error', chrome.i18n.getMessage('invalidServerUrl'));
     return;
   }
-  // The bearer token travels on every request: refuse non-http(s) schemes
-  // and warn about plain http (token in cleartext on the LAN).
+  // The bearer token travels on every request: refuse non-http(s) schemes,
+  // and refuse plain http unless the server is on this machine. Over the
+  // network the token would travel in cleartext; a loopback request never
+  // leaves the machine.
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     showStatus(status, 'error', chrome.i18n.getMessage('invalidServerUrl'));
     return;
   }
-  if (parsed.protocol === 'http:' && apiToken.length > 0) {
+  if (parsed.protocol === 'http:' && apiToken.length > 0 && !LOOPBACK_HOSTS.has(parsed.hostname)) {
     showStatus(status, 'error', chrome.i18n.getMessage('httpTokenWarning'));
     return;
   }

@@ -145,4 +145,37 @@ describe('options page', () => {
     expect(storage.state.apiToken).toBe('new-token');
     expect(storage.state.serverUrl).toBe('https://video.example.com');
   });
+
+  // The Docker stack requires a token and publishes the server on
+  // 127.0.0.1 only. A request to a loopback address never leaves the
+  // machine, so plain http carries the token safely there.
+  it.each(['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001'])(
+    'stores an API token for the loopback address %s over plain http',
+    async (serverUrl) => {
+      serverUrlInput.value = serverUrl;
+      apiTokenInput.value = 'new-token';
+
+      submitForm();
+      await flushAsyncWork();
+
+      expect(statusElement.textContent).toBe('settingsSaved');
+      expect(storage.state.apiToken).toBe('new-token');
+      expect(storage.state.serverUrl).toBe(serverUrl);
+    },
+  );
+
+  it.each(['http://nas.local:3001', 'http://192.168.1.20:3001', 'http://localhost.example.com:3001'])(
+    'refuses to store an API token for %s over plain http',
+    async (serverUrl) => {
+      serverUrlInput.value = serverUrl;
+      apiTokenInput.value = 'new-token';
+
+      submitForm();
+      await flushAsyncWork();
+
+      expect(statusElement.textContent).toBe('httpTokenWarning');
+      expect(storage.state.apiToken).toBe(savedSettings.apiToken);
+      expect(storage.state.serverUrl).toBe(savedSettings.serverUrl);
+    },
+  );
 });
