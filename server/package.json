@@ -16,15 +16,15 @@
     "test:ytdlp-integration": "RUN_YTDLP_INTEGRATION=1 vitest run src/services/ytdlp.integration.test.ts"
   },
   "dependencies": {
-    "@elastic/elasticsearch": "^9.5.1",
+    "@elastic/elasticsearch": "^9.6.1",
     "@prometheus-io/client": "^0.16.1",
     "@videodeck/shared": "workspace:*",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
-    "helmet": "^8.3.0",
-    "openai": "^7.65.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "openai": "^7.72.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {

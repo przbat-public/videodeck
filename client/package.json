@@ -17,20 +17,20 @@
     "test:integration": "vitest run -c vitest.integration.config.ts"
   },
   "dependencies": {
-    "@radix-ui/react-checkbox": "^1.4.1",
-    "@radix-ui/react-dropdown-menu": "^2.2.1",
-    "@radix-ui/react-select": "^2.4.1",
-    "@radix-ui/react-tooltip": "^1.4.1",
+    "@radix-ui/react-checkbox": "^1.4.4",
+    "@radix-ui/react-dropdown-menu": "^2.2.4",
+    "@radix-ui/react-select": "^2.4.4",
+    "@radix-ui/react-tooltip": "^1.4.4",
     "@videodeck/shared": "workspace:*",
-    "i18next": "^27.2.10",
+    "i18next": "^27.2.12",
     "i18next-browser-languagedetector": "^8.3.1",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.90.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hot-toast": "^2.6.1",
     "react-i18next": "^18.0.3",
     "react-router-dom": "^7.18.7",
-    "react-window": "^2.5.4"
+    "react-window": "^2.5.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
