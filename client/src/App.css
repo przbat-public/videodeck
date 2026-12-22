@@ -1686,6 +1686,14 @@
   background: var(--color-backdrop);
 }
 
+/* The top layer keeps clicks off the page, but the wheel and a swipe over the
+   backdrop still scroll it. The gutter keeps the room of the scrollbar this
+   takes away, so the page behind does not jump sideways. */
+html:has(.ui-modal[open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
 .ui-modal-title {
   margin-bottom: 0.25rem;
   font-size: 1.2rem;
