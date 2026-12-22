@@ -774,7 +774,12 @@ describe('DownloadQueue', () => {
 
   const statuses = () => queue.list().map((job) => [job.videoId, job.status]);
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A killed FakeProcess closes on the next setImmediate, and the queue then
+    // sweeps the partial files of its job. A test that cancels a running job
+    // and returns at once would leave that sweep to the test after it, which
+    // may assert that nothing was swept.
+    await flush();
     vi.restoreAllMocks();
   });
 
