@@ -264,11 +264,20 @@ test.describe('channel console', () => {
     await expect(page.locator('.channel-expanded-row')).toHaveCount(0);
     await expect(row.getByRole('button', { name: 'Pokaż filmy' })).toBeVisible();
 
-    // The wheel over the backdrop moves nothing behind the dialog
+    // The wheel over the backdrop moves nothing behind the dialog. The browser
+    // scrolls a few frames after it delivers the wheel event, so reading the
+    // position at once would pass on a page that is about to move.
     const scrolledBefore = await page.evaluate(() => window.scrollY);
+    const settled = page.evaluate(async () => {
+      await new Promise((resolve) => window.addEventListener('wheel', resolve, { once: true, passive: true }));
+      for (let frame = 0; frame < 30; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    });
     await page.mouse.move(20, 200);
     await page.mouse.wheel(0, 400);
-    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(scrolledBefore);
+    await settled;
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolledBefore);
 
     // Escape is the keyboard way out, and focus goes back to what opened it
     await page.keyboard.press('Escape');

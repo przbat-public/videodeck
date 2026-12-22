@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The page stays put behind an open dialog.** With the folder settings or
+  the Rebuild indices confirmation open, the mouse wheel or a swipe over the
+  dimmed area scrolled the page underneath, so closing the dialog left you
+  somewhere else. The page now holds still until the dialog closes
 - **The Chrome extension can be set up with the Docker stack.** The stack
   requires an API token and publishes the server on `127.0.0.1` only, but
   the extension's options refused to save a token next to any `http://`
