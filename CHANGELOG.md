@@ -72,6 +72,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Chrome extension can be set up with the Docker stack.** The stack
+  requires an API token and publishes the server on `127.0.0.1` only, but
+  the extension's options refused to save a token next to any `http://`
+  Server URL, so every download from the extension answered 401. A
+  loopback address (`localhost`, `127.0.0.1`, `[::1]`) now takes the token
+  over plain http, since such a request never leaves the machine. Any
+  other `http://` address still refuses it
 - **Videos YouTube dubs automatically get their subtitles again.** A
   dubbed upload carries one caption track per audio language, and yt-dlp,
   asked for `en`, could pick English translated from a dubbed track.

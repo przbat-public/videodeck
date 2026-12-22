@@ -78,14 +78,16 @@ flowchart LR
    `API_TOKEN` and adds the `Authorization` header to every `/api` request it
    proxies, so the web UI works without the browser ever holding the token.
    Configure the same token in the Chrome extension options: the extension
-   talks to the API directly. Its options page refuses to save a token next
-   to a plain `http://` server URL, so the extension needs an HTTPS address
-   for port 3001, such as a reverse proxy that terminates TLS in front of
-   it (list that proxy's host name in `ALLOWED_HOSTS`). Without one, the
-   extension cannot store the token and every download it sends answers
-   401. In the extension's Folder path, give the path inside the server
-   container (`/videos/<channel>`, or `/volumes/<drive>/<channel>` with the
-   removable-drive mount), not the path on the host.
+   talks to the API directly. On the machine that runs the stack, set its
+   Server URL to `http://localhost:3001`. The options page saves a token
+   next to a plain `http://` URL only for a loopback address (`localhost`,
+   `127.0.0.1`, `[::1]`), where the request never leaves the machine. A
+   browser on another machine needs an HTTPS address for port 3001, such as
+   a reverse proxy that terminates TLS in front of it (list that proxy's
+   host name in `ALLOWED_HOSTS`). In the extension's Folder path, give the
+   path inside the server container (`/videos/<channel>`, or
+   `/volumes/<drive>/<channel>` with the removable-drive mount), not the
+   path on the host.
    That makes the `client` port as powerful as the token. Reaching it is
    enough to drive the whole API through the proxy: reindex the library,
    drain the download queue, rewrite a folder config. The shipped compose

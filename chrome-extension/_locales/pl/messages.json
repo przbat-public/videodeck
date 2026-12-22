@@ -152,7 +152,7 @@
     "message": "Podaj poprawny adres http(s) serwera"
   },
   "httpTokenWarning": {
-    "message": "Odmowa wysyłania tokena API po zwykłym http — użyj https:// albo zostaw token pusty"
+    "message": "Odmowa wysyłania tokena API po zwykłym http na inny komputer. Użyj https://, adresu localhost albo zostaw token pusty"
   },
   "hostPermissionDenied": {
     "message": "Odmówiono zgody na dostęp do serwera — pobieranie nie zadziała"
