@@ -1,6 +1,6 @@
 import { extractYtDlpProgress, isYtDlpProgressLine } from '@videodeck/shared/progress';
 import { extractYoutubeVideoId, toChannelUrl, toWatchUrl } from '@videodeck/shared/youtube';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { extractTextFromVttSubtitles } from './services/summaryService';
 import { findVideoFiles, groupFilesByStemPrefix } from './services/videoScanner';
 import { runPool } from './utils/runPool';
@@ -19,8 +19,8 @@ import { stripVttCueSettings } from './utils/vttUtils';
 const PROGRESS_PARSE_BUDGET_MS = 50;
 
 describe('extractTextFromVttSubtitles', () => {
-  it('never throws and never leaks markup/metadata', () => {
-    fc.assert(
+  it('never throws and never leaks markup/metadata', async () => {
+    await fc.assert(
       fc.property(fc.string(), (input) => {
         const text = extractTextFromVttSubtitles(input);
         expect(text).not.toContain('-->');
@@ -34,8 +34,8 @@ describe('extractTextFromVttSubtitles', () => {
     );
   });
 
-  it('is idempotent on its own output', () => {
-    fc.assert(
+  it('is idempotent on its own output', async () => {
+    await fc.assert(
       fc.property(fc.string(), (input) => {
         const once = extractTextFromVttSubtitles(input);
         expect(extractTextFromVttSubtitles(once)).toBe(once);
@@ -45,8 +45,8 @@ describe('extractTextFromVttSubtitles', () => {
 });
 
 describe('extractYtDlpProgress', () => {
-  it('returns undefined or a percentage within 0..100 for any line', () => {
-    fc.assert(
+  it('returns undefined or a percentage within 0..100 for any line', async () => {
+    await fc.assert(
       fc.property(fc.string(), (line) => {
         const progress = extractYtDlpProgress(line);
         if (progress !== undefined) {
@@ -57,8 +57,8 @@ describe('extractYtDlpProgress', () => {
     );
   });
 
-  it('reads any percentage it is given', () => {
-    fc.assert(
+  it('reads any percentage it is given', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 100 }), (percent) => {
         expect(extractYtDlpProgress(`[download] ${percent}% of 10MiB`)).toBe(percent);
       }),
@@ -79,10 +79,10 @@ describe('extractYtDlpProgress', () => {
     expect(extractYtDlpProgress('ERROR: something failed at 42%')).toBeUndefined();
   });
 
-  it('reads a percentage only from a line isYtDlpProgressLine flags', () => {
+  it('reads a percentage only from a line isYtDlpProgressLine flags', async () => {
     // The queue log hides exactly the lines isYtDlpProgressLine flags, so a
     // percentage read from any other line moves the bar from a line still shown
-    fc.assert(
+    await fc.assert(
       fc.property(fc.string(), fc.integer({ min: 0, max: 100 }), fc.string(), (head, percent, tail) => {
         const line = `${head}${percent}%${tail}`;
         if (extractYtDlpProgress(line) !== undefined) {
@@ -118,8 +118,8 @@ describe('isYtDlpProgressLine', () => {
     expect(isYtDlpProgressLine('')).toBe(false);
   });
 
-  it('is a property of the string itself, for any line', () => {
-    fc.assert(
+  it('is a property of the string itself, for any line', async () => {
+    await fc.assert(
       fc.property(fc.string(), (line) => {
         expect(typeof isYtDlpProgressLine(line)).toBe('boolean');
       }),
@@ -128,8 +128,8 @@ describe('isYtDlpProgressLine', () => {
 });
 
 describe('extractYoutubeVideoId', () => {
-  it('returns null or exactly an 11-character id for any URL', () => {
-    fc.assert(
+  it('returns null or exactly an 11-character id for any URL', async () => {
+    await fc.assert(
       fc.property(fc.string(), (url) => {
         const id = extractYoutubeVideoId(url);
         if (id !== null) {
@@ -139,16 +139,16 @@ describe('extractYoutubeVideoId', () => {
     );
   });
 
-  it('toWatchUrl produces a URL the extractor reads back, for any valid id', () => {
-    fc.assert(
+  it('toWatchUrl produces a URL the extractor reads back, for any valid id', async () => {
+    await fc.assert(
       fc.property(fc.stringMatching(/^[a-zA-Z0-9_-]{11}$/), (id) => {
         expect(extractYoutubeVideoId(toWatchUrl(id))).toBe(id);
       }),
     );
   });
 
-  it('toWatchUrl never carries playlist context', () => {
-    fc.assert(
+  it('toWatchUrl never carries playlist context', async () => {
+    await fc.assert(
       fc.property(fc.stringMatching(/^[a-zA-Z0-9_-]{11}$/), (id) => {
         const url = toWatchUrl(id);
         expect(url).not.toContain('list=');
@@ -220,8 +220,8 @@ describe('toChannelUrl', () => {
     expect(toChannelUrl('https://www.youtube.com/watch?v=abcdefghijk')).toBeNull();
   });
 
-  it('hands on only a URL whose authority every parser reads as its YouTube host', () => {
-    fc.assert(
+  it('hands on only a URL whose authority every parser reads as its YouTube host', async () => {
+    await fc.assert(
       fc.property(candidate, (raw) => {
         const rebuilt = toChannelUrl(raw);
         if (rebuilt !== null) {
@@ -235,8 +235,8 @@ describe('toChannelUrl', () => {
 });
 
 describe('stripVttCueSettings', () => {
-  it('never leaves cue settings behind, for any input', () => {
-    fc.assert(
+  it('never leaves cue settings behind, for any input', async () => {
+    await fc.assert(
       fc.property(fc.string(), (input) => {
         const output = stripVttCueSettings(input);
         // timing lines must be bare timestamps, nothing position/align-ish
@@ -249,8 +249,8 @@ describe('stripVttCueSettings', () => {
     );
   });
 
-  it('strips any settings tail from a cue line, leaving the bare timestamps', () => {
-    fc.assert(
+  it('strips any settings tail from a cue line, leaving the bare timestamps', async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 40 }), (settings) => {
         const withoutNewlines = settings.replace(/\r?\n/g, ' ');
         const line = `00:00:01.000 --> 00:00:02.000${withoutNewlines ? ` ${withoutNewlines}` : ''}`;
@@ -263,7 +263,7 @@ describe('stripVttCueSettings', () => {
 describe('runPool', () => {
   it('processes every item exactly once, whatever the input and concurrency', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(fc.integer(), { maxLength: 40 }),
         fc.integer({ min: 1, max: 8 }),
         async (items, concurrency) => {
@@ -318,12 +318,12 @@ describe('groupFilesByStemPrefix', () => {
     }),
   );
 
-  it("gives findVideoFiles the answer of the whole listing from a stem's group alone", () => {
+  it("gives findVideoFiles the answer of the whole listing from a stem's group alone", async () => {
     // A rule that wrongly reads another stem's sibling gives a different answer
     // only for a listing that keeps that sibling's files and drops the stem's
     // own. The default 100 runs missed that case for about three seeds in ten,
     // so this test asks for 500 runs, which take about 40 ms
-    fc.assert(
+    await fc.assert(
       fc.property(folderArb, ({ stems, listing }) => {
         const groups = groupFilesByStemPrefix(listing);
         for (const stem of [...stems, ...stems.map((each) => `${each}.5`)]) {

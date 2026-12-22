@@ -91,6 +91,11 @@ The same rule kills `expect(await screen.queryByText('x')).toBeDefined()`,
 which passes for `null`. `scripts/check-test-hygiene.mjs` (part of
 `pnpm run lint`) fails both shapes before they land.
 
+The scan also fails a fast-check `fc.assert(...)` that is neither awaited nor
+returned. Every property is asynchronous since fast-check 5, so without the
+`await` the test ends before the first input is tried and passes whatever the
+code does.
+
 ## Server patterns (vitest + supertest)
 
 - Boot the app with `deepServerTestEnv` from `@videodeck/test-infra` so the

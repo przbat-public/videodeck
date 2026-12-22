@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { DESCRIPTION_PROBE_BYTES, type InfoJsonFlags, scanInfoJsonFlags } from './infoJsonFlags';
 
 const NO_FLAGS: InfoJsonFlags = { hasComments: false, hasDescription: false };
@@ -149,7 +149,7 @@ const infoArb = fc
 describe('scanInfoJsonFlags', () => {
   it('agrees with a parse of the whole file for any key order, serialization and chunking', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         infoArb,
         fc.constantFrom('compact', 'pretty', 'tabs-crlf', 'python', 'python-ascii' as const),
         fc.array(fc.integer({ min: 1, max: 40 }), { maxLength: 6 }),

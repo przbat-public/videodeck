@@ -54,8 +54,7 @@ export interface SummaryProviderProfile {
 }
 
 export type SummaryProviderResolution =
-  | { status: 'ready'; profile: SummaryProviderProfile }
-  | { status: 'unconfigured'; message: string };
+  { status: 'ready'; profile: SummaryProviderProfile } | { status: 'unconfigured'; message: string };
 
 /**
  * OpenAI's chain, in order of preference. gpt-4 and gpt-4-turbo are retired by

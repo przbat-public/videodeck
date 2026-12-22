@@ -17,9 +17,7 @@ export const StatusActionType = {
 export type StatusActionType = (typeof StatusActionType)[keyof typeof StatusActionType];
 
 export type StatusAction =
-  | { type: 'FETCH_START' }
-  | { type: 'FETCH_SUCCESS'; payload: StatusData }
-  | { type: 'FETCH_ERROR'; payload: string };
+  { type: 'FETCH_START' } | { type: 'FETCH_SUCCESS'; payload: StatusData } | { type: 'FETCH_ERROR'; payload: string };
 
 export const initialState: StatusState = {
   statusData: null,

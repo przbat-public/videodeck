@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import type { SpawnedProcess } from './downloadQueue';
 import { DownloadQueue } from './downloadQueue';
 
@@ -99,8 +99,8 @@ function assertConcurrencyLimits(spawner: FakeSpawner): void {
 }
 
 describe('DownloadQueue (property)', () => {
-  it('deduplicates identical requests and keeps distinct ones', () => {
-    fc.assert(
+  it('deduplicates identical requests and keeps distinct ones', async () => {
+    await fc.assert(
       fc.property(fc.array(fc.string({ minLength: 1, maxLength: 6 }), { maxLength: 30 }), (ids) => {
         const queue = new DownloadQueue({
           maxConcurrent: 2,
@@ -144,7 +144,7 @@ describe('DownloadQueue (property)', () => {
 
   it('never runs two downloads of one folder at once, nor more than maxConcurrent processes', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.array(
           fc.oneof(
             fc.record({

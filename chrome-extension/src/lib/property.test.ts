@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { feedSseBuffer, parseSseEvent } from './sse';
 
@@ -42,7 +42,7 @@ function parseStreamSplits(events: unknown[], cutPoints: number[]): unknown[] {
 }
 
 describe('feedSseBuffer (property)', () => {
-  it('collects the same events however a stream is split into chunks', () => {
+  it('collects the same events however a stream is split into chunks', async () => {
     const event = fc.oneof(
       fc.record({ type: fc.constant('downloadStart' as const), videoTitle: fc.string() }),
       fc.record({ type: fc.constant('downloadProgress' as const), progress: fc.nat(), message: fc.string() }),
@@ -50,7 +50,7 @@ describe('feedSseBuffer (property)', () => {
       fc.record({ type: fc.constant('downloadError' as const), error: fc.string() }),
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(event, { maxLength: 10 }),
         fc.array(fc.integer({ min: 1, max: 20 }), { minLength: 1, maxLength: 20 }),
@@ -63,8 +63,8 @@ describe('feedSseBuffer (property)', () => {
 });
 
 describe('parseSseEvent (property)', () => {
-  it('never throws and returns null or a well-formed event', () => {
-    fc.assert(
+  it('never throws and returns null or a well-formed event', async () => {
+    await fc.assert(
       fc.property(fc.string(), (raw) => {
         const event = parseSseEvent(raw);
         if (event !== null) {
