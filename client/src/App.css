@@ -1686,6 +1686,14 @@
   background: var(--color-backdrop);
 }
 
+/* The top layer keeps clicks off the page, but the wheel and a swipe over the
+   backdrop still scroll it. `overscroll-behavior` on the backdrop would do
+   without touching the page, but Safari ignores it there, and a reserved
+   `scrollbar-gutter` moves the dialog off centre. */
+html:has(.ui-modal[open]) {
+  overflow: hidden;
+}
+
 .ui-modal-title {
   margin-bottom: 0.25rem;
   font-size: 1.2rem;
