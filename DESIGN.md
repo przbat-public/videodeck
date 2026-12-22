@@ -157,7 +157,7 @@ Eight shared primitives in `client/src/components/ui/`:
   back to the control that opened the dialog. A click on the backdrop leaves the form alone, because
   half-filled fields should not lose their edits to a stray click. The page
   behind does not scroll while a dialog is open (`html:has(.ui-modal[open])`
-  in App.css), and the room of its scrollbar is kept. The config
+  in App.css). The config
   form on the channel console (`/download`) is its first user. The second
   is the confirmation dialog a gear menu item opens when it registers
   `confirm`, as Rebuild indices does. It shows the message, then a Cancel
