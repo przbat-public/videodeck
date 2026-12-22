@@ -28,8 +28,7 @@ import { findVideo } from './helpers';
  */
 
 type SummaryTarget =
-  | { found: true; input: GenerateSummaryInput }
-  | { found: false; error: 'Video not found' | 'Subtitle not found' };
+  { found: true; input: GenerateSummaryInput } | { found: false; error: 'Video not found' | 'Subtitle not found' };
 
 /** The files a summary of this video reads, or the 404 the request earns */
 async function findSummaryTarget(identifier: string): Promise<SummaryTarget> {

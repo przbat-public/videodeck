@@ -20,13 +20,7 @@
  */
 
 export type PermanentFailureCode =
-  | 'members-only'
-  | 'private'
-  | 'removed'
-  | 'no-space'
-  | 'geo-restricted'
-  | 'bot-wall'
-  | 'age-gate';
+  'members-only' | 'private' | 'removed' | 'no-space' | 'geo-restricted' | 'bot-wall' | 'age-gate';
 
 interface PermanentFailure {
   pattern: RegExp;

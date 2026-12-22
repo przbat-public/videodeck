@@ -50,6 +50,14 @@ updates:
       # version still arrives as a pull request.
       - dependency-name: 'jsdom'
         update-types: ['version-update:semver-minor', 'version-update:semver-patch']
+      # eslint-config-biome turns off every ESLint rule Biome has a version
+      # of, whether or not biome.json enables it. Release 2.6.12 turns off 33
+      # rules this repo runs, among them eight for the stylesheets, which
+      # Biome skips here. package.json pins the last version that leaves them
+      # on; before moving the pin, compare the active rules
+      # (`eslint --print-config <file>`) and turn the lost ones back on.
+      - dependency-name: 'eslint-config-biome'
+        update-types: ['version-update:semver-minor', 'version-update:semver-patch']
 
   # Dependabot reads only the directories listed here. `/` covers
   # .github/workflows, and the composite actions under .github/actions need

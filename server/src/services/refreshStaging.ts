@@ -279,9 +279,7 @@ type LiveInfo =
 
 /** The staged info.json */
 type FreshInfo =
-  | { kind: 'none' }
-  | { kind: 'kept'; reason: string; oversized: boolean }
-  | { kind: 'parsed'; value: InfoJson };
+  { kind: 'none' } | { kind: 'kept'; reason: string; oversized: boolean } | { kind: 'parsed'; value: InfoJson };
 
 /** The id at the head of an info.json too large to parse, read from its first bytes */
 async function headId(file: string): Promise<string | undefined> {

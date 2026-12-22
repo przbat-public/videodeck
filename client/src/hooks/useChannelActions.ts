@@ -15,14 +15,7 @@ import { needsCompletion, skipReasonText } from '../utils/videoState';
 
 /** Every queue action a console row can start */
 export type ChannelAction =
-  | 'download'
-  | 'update'
-  | 'update-stale'
-  | 'cancel'
-  | 'playlist'
-  | 'repair'
-  | 'repair-comments'
-  | 'reconcile';
+  'download' | 'update' | 'update-stale' | 'cancel' | 'playlist' | 'repair' | 'repair-comments' | 'reconcile';
 
 export interface UseChannelActionsOptions {
   /**
