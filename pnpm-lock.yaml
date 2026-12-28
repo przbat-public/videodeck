@@ -115,14 +115,14 @@ importers:
         specifier: workspace:*
         version: link:../shared
       i18next:
-        specifier: ^27.2.15
-        version: 27.2.15(typescript@6.0.3)
+        specifier: ^27.2.17
+        version: 27.2.17(typescript@6.0.3)
       i18next-browser-languagedetector:
         specifier: ^8.3.2
         version: 8.3.2
       lucide-react:
-        specifier: ^1.94.0
-        version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
+        specifier: ^1.96.0
+        version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -133,14 +133,14 @@ importers:
         specifier: ^2.6.1
         version: 2.6.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-i18next:
-        specifier: ^18.0.3
-        version: 18.0.3(@types/react@19.3.4)(i18next@27.2.15(typescript@6.0.3))(react@19.3.1)(typescript@6.0.3)
+        specifier: ^18.0.5
+        version: 18.0.5(@types/react@19.3.4)(i18next@27.2.17(typescript@6.0.3))(react@19.3.1)(typescript@6.0.3)
       react-router-dom:
         specifier: ^7.18.8
         version: 7.18.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-window:
-        specifier: ^2.5.6
-        version: 2.5.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^2.5.7
+        version: 2.5.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@playwright/test':
         specifier: ^1.66.1
@@ -227,8 +227,8 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0
       openai:
-        specifier: ^7.79.0
-        version: 7.79.0(undici@8.13.1)(zod@4.6.7)
+        specifier: ^7.82.1
+        version: 7.82.1(undici@8.13.1)(zod@4.6.7)
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -2637,8 +2637,8 @@ packages:
   i18next-browser-languagedetector@8.3.2:
     resolution: {integrity: sha512-7doIITUG/Qo7ZPcZa8aRGkGP7XfnzFJGcoy7GbKVBjwt9kOyJX278+U5rRT2Gw5b3d2wvHh9UfiU+mWib6CINA==}
 
-  i18next@27.2.15:
-    resolution: {integrity: sha512-DugSlmNSb3gaEa7Hm+DZgAJGx8D6U35fadkAbVHTwxL6JGOPX3yS7QfkAFwxzThl2xOoVk1CSRdaLazQ7wm+Ww==}
+  i18next@27.2.17:
+    resolution: {integrity: sha512-VZAEDI25uGsPVmOAeYk8a29XSGmTrJEP83ajqUNXWO301xSAV7/tWMcobE3nkPnI74dZtyo+f7qBLxHCQJYF1w==}
     engines: {node: '>=22'}
     peerDependencies:
       typescript: ^5 || ^6 || ^7
@@ -2919,8 +2919,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-react@1.94.0:
-    resolution: {integrity: sha512-24k8ZpNKUwjFWDVjNwywaE6Do7tWZNidqAk2oRWxvRd8u6xVOnmrcqUHpnwAJey76Kv3HHGZb0F/doLvuunJSQ==}
+  lucide-react@1.96.0:
+    resolution: {integrity: sha512-ctA7nWIg+xWPGZZDZbvoQuwelmaE0jFLu4NDujKRCLvIH49gV7K/IC0ed+B45YeKo3Gxkd7cEnbups/9k07hhw==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -3044,8 +3044,8 @@ packages:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
     engines: {node: '>=20'}
 
-  openai@7.79.0:
-    resolution: {integrity: sha512-7xnV6rv/rJjkCcC2KfMWVWAbsDP3n0nWm3z7AtJuigaCYBevxvTtQt5l/G+PC18hbG5fUVl3G/tHActX2SFpFA==}
+  openai@7.82.1:
+    resolution: {integrity: sha512-wp8iUrN4FgrT591fiB1LRBJ8DA30R3cO2CfCpBoARePYtbtVz4u3jTTqY7q5FRdC2w/ZK8fpRPDBn2ZhjfOEtA==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
@@ -3224,8 +3224,8 @@ packages:
       '@types/react-dom':
         optional: true
 
-  react-i18next@18.0.3:
-    resolution: {integrity: sha512-S84rtVuaKuiRtoCOspbGEaDlFjka+KvK/A5YCOr4LQ41XF3iJOrJ5rqQTD/jJHFVUf6X1i4ZMN5PGGgpz8NN6g==}
+  react-i18next@18.0.5:
+    resolution: {integrity: sha512-XS4NF9IjE5BbQuRrK5kmcr+p3INDvUhOJZTYnrDx6R36onK61f142x9e3b/OmnAaD8c99n61fKe7guovi8Tjmg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@types/react': '*'
@@ -3291,8 +3291,8 @@ packages:
       '@types/react':
         optional: true
 
-  react-window@2.5.6:
-    resolution: {integrity: sha512-MZTg/fckHCtSU1uo6MoBzzEzhg73dTYA2Y0shFOUvfKatGDg7/0awwX3NoSbMC2Ana/a1GOK+w76evLYLAHgIQ==}
+  react-window@2.5.7:
+    resolution: {integrity: sha512-9JY0Ia238K0m07oJeP+QigQ41UB52l4eyD01q12jNaBzHFe6NbkiqZNrv4ZrjVXb9pDCcB9bczIH5Pi5M2f1jw==}
     peerDependencies:
       '@types/react': ^18.2.6 || ^19.0.0
       react: ^18.0.0 || ^19.0.0
@@ -6196,7 +6196,7 @@ snapshots:
     dependencies:
       '@babel/runtime': 7.29.7
 
-  i18next@27.2.15(typescript@6.0.3):
+  i18next@27.2.17(typescript@6.0.3):
     optionalDependencies:
       typescript: 6.0.3
 
@@ -6445,7 +6445,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1):
+  lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:
@@ -6539,7 +6539,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.0
 
-  openai@7.79.0(undici@8.13.1)(zod@4.6.7):
+  openai@7.82.1(undici@8.13.1)(zod@4.6.7):
     optionalDependencies:
       undici: 8.13.1
       zod: 4.6.7
@@ -6719,10 +6719,10 @@ snapshots:
       '@types/react': 19.3.4
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
 
-  react-i18next@18.0.3(@types/react@19.3.4)(i18next@27.2.15(typescript@6.0.3))(react@19.3.1)(typescript@6.0.3):
+  react-i18next@18.0.5(@types/react@19.3.4)(i18next@27.2.17(typescript@6.0.3))(react@19.3.1)(typescript@6.0.3):
     dependencies:
       html-parse-stringify: 4.0.1
-      i18next: 27.2.15(typescript@6.0.3)
+      i18next: 27.2.17(typescript@6.0.3)
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.4
@@ -6774,7 +6774,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
-  react-window@2.5.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-window@2.5.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
